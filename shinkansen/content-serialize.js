@@ -508,23 +508,39 @@
   // 只認用空白分詞的文字（拉丁 / 希臘 / 西里爾字母）：中日文沒有字間空白，
   // `<a>東京</a>都の…` 會被誤判成首字，而且「緊接的字母」會一路吞到句尾。
   // 連結不算（首字放大不會做成連結，把連結字縮成一個字會改到連結範圍）。
-  const _splitInitialShells = new WeakSet();
+  // 首字元素可以是巢狀外框（`<strong><span style="color:…">S</span></strong>ome`）：每一層只包
+  // 一個子元素、沒有別的文字，最內層才是字母。送翻時只用最外層一個佔位符（`⟦0⟧Some⟦/0⟧`），
+  // 內層外框記在 _splitInitialShells（shell → 內層元素鏈），回填時再把第一個字包回內層外框。
+  const _splitInitialShells = new WeakMap();
   const RE_SHORT_LETTERS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]{1,3}$/u;
   const RE_LEADING_LETTERS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]+/u;
   function splitInitialTail(child) {
-    if (child.tagName === 'A' || child.children.length > 0) return '';
-    if (!RE_SHORT_LETTERS.test(child.textContent || '')) return '';
+    const chain = [];
+    let leaf = child;
+    while (leaf.tagName !== 'A' && leaf.children.length === 1 && leaf.childNodes.length === 1) {
+      leaf = leaf.firstElementChild;
+      chain.push(leaf);
+    }
+    if (leaf.tagName === 'A' || leaf.children.length > 0) return null;
+    if (!RE_SHORT_LETTERS.test(leaf.textContent || '')) return null;
     const next = child.nextSibling;
-    if (!next || next.nodeType !== Node.TEXT_NODE) return '';
+    if (!next || next.nodeType !== Node.TEXT_NODE) return null;
     const m = RE_LEADING_LETTERS.exec(next.nodeValue || '');
-    return m ? m[0] : '';
+    return m ? { tail: m[0], chain } : null;
   }
-  // 反序列化端：首字元素只留譯文第一個字，回傳要接在元素後面的其餘文字
-  function trimSplitInitialShell(shell) {
+  // 反序列化端：首字元素只留譯文第一個字（包回內層外框），回傳要接在元素後面的其餘文字
+  function trimSplitInitialShell(shell, chain) {
     if (shell.childNodes.length !== 1 || shell.firstChild.nodeType !== Node.TEXT_NODE) return '';
     const chars = Array.from((shell.firstChild.nodeValue || '').replace(/^\s+/, ''));
-    if (chars.length <= 1) return '';
-    shell.firstChild.nodeValue = chars[0];
+    if (!chars.length) return '';
+    let holder = shell;
+    if (chain.length) {
+      shell.removeChild(shell.firstChild);
+      for (const el of chain) holder = holder.appendChild(el.cloneNode(false));
+      holder.appendChild(document.createTextNode(chars[0]));
+    } else {
+      shell.firstChild.nodeValue = chars[0];
+    }
     return chars.slice(1).join('');
   }
 
@@ -666,12 +682,12 @@
             const shell = child.cloneNode(false);
             slots.push(shell);
             // 段落開頭、被元素切開的首字：整個單字進佔位符（見 splitInitialTail）
-            const tail = !out.trim() ? splitInitialTail(child) : '';
-            if (tail) {
-              _splitInitialShells.add(shell);
+            const split = !out.trim() ? splitInitialTail(child) : null;
+            if (split) {
+              _splitInitialShells.set(shell, split.chain);
               splitSkip.node = child.nextSibling;
-              splitSkip.len = tail.length;
-              out += PH_OPEN + idx + PH_CLOSE + child.textContent + tail + PH_OPEN + '/' + idx + PH_CLOSE;
+              splitSkip.len = split.tail.length;
+              out += PH_OPEN + idx + PH_CLOSE + child.textContent + split.tail + PH_OPEN + '/' + idx + PH_CLOSE;
               continue;
             }
             out += PH_OPEN + idx + PH_CLOSE;
@@ -1146,7 +1162,7 @@
           const innerFrag = parseSegment(inner, slots, matchedRef, cloneReuse);
           shell.appendChild(innerFrag);
           // 被切開的首字：元素只留第一個字，其餘接在後面（見 splitInitialTail）
-          const splitRest = _splitInitialShells.has(slot) ? trimSplitInitialShell(shell) : '';
+          const splitRest = _splitInitialShells.has(slot) ? trimSplitInitialShell(shell, _splitInitialShells.get(slot)) : '';
           _maybePadCjkLatinSpace(frag, shell);
           frag.appendChild(shell);
           if (splitRest) frag.appendChild(document.createTextNode(splitRest));
