@@ -17,9 +17,14 @@ import { ConverterFactory } from './vendor/opencc/opencc-core.js';
 // 內層陣列 = 該 pass 合併載入的字典（先載排後面的、排前面的優先——loadDictGroup
 // 以 reverse 順序載入，故同組內「詞組字典在前、單字字典在後」詞組優先命中）。
 // 組合對映 opencc-js 的 from/cn + to/twp 與 from/twp + to/cn preset。
+//
+// ZhConvertFix（lib/zh-convert-fix.txt，非 vendor，由 tools/build/generate-zh-convert-fix.mjs
+// 產生）：詞語交界修正詞組。OpenCC 逐字取最長詞組，左詞組尾字吃掉右詞組頭字時會轉錯
+// （更复杂 → 更復雜、百年历史 → 百年曆史、这只是 → 這隻是）；修正詞組把常見交界整串
+// 收錄，排在 STPhrases 前面優先命中。
 const CHAINS = {
   cn2twp: [
-    ['STPhrases', 'STCharacters'],
+    ['ZhConvertFix', 'STPhrases', 'STCharacters'],
     ['TWPhrases'],
     ['TWVariantsPhrases', 'TWVariants'],
   ],
@@ -30,6 +35,16 @@ const CHAINS = {
 };
 
 export const ZH_CONVERT_DIRECTIONS = Object.keys(CHAINS);
+// unit spec 用（test/unit/zh-convert-fix.spec.js 依此組 converter，不另寫一份 chain）
+export const ZH_CONVERT_CHAINS = CHAINS;
+
+// 非 vendor 字典的打包路徑（其餘字典在 lib/vendor/opencc/dict/）
+const DICT_PATHS = {
+  ZhConvertFix: 'lib/zh-convert-fix.txt',
+};
+export function zhDictPath(name) {
+  return DICT_PATHS[name] || `lib/vendor/opencc/dict/${name}.txt`;
+}
 
 // 字典文字 cache:同一字典（例如未來多方向共用）只 fetch 一次。
 // 失敗時從 cache 移除讓下次重試（網路層理論上不會失敗——fetch 自家資源——
@@ -38,7 +53,7 @@ const _dictPromises = new Map();
 function loadDictText(name) {
   if (!_dictPromises.has(name)) {
     const p = (async () => {
-      const url = browser.runtime.getURL(`lib/vendor/opencc/dict/${name}.txt`);
+      const url = browser.runtime.getURL(zhDictPath(name));
       const res = await fetch(url);
       if (!res.ok) throw new Error(`OpenCC 字典載入失敗:${name}（HTTP ${res.status}）`);
       return res.text();
@@ -151,8 +166,10 @@ export function convertCjkPunct(text) {
 // OpenCC 單字字典把 台 一律對成 臺（STCharacters「台 臺」），詞組字典也輸出
 // 臺灣 / 臺北 / 平臺 / 舞臺；台灣日常書寫慣用「台」，轉完統一改回。
 // 只動 臺 本字:颱（台风→颱風）、檯（柜台→櫃檯）是不同字，不受影響。
-// 簡體段落原文本就不會出現 臺，故整段替換不會誤傷原文。
-const TW_CHAR_PREFS = [['臺', '台']];
+// OpenCC 也把 了解 對成 瞭解，台灣日常書寫慣用「了解」（2026-11-29 Jimmy 指定），
+// 只換「瞭解」整詞——瞭望 / 明瞭 / 一目瞭然 維持不動。
+// 簡體段落原文本就不會出現 臺 / 瞭，故整段替換不會誤傷原文。
+const TW_CHAR_PREFS = [['臺', '台'], ['瞭解', '了解']];
 
 export function applyTwCharPrefs(text) {
   if (typeof text !== 'string') return text;

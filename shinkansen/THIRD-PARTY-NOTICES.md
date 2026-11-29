@@ -77,6 +77,14 @@ Shinkansen 整合下列第三方軟體與字型，本檔列出來源、授權與
 - **授權檔**:`shinkansen/lib/vendor/opencc/LICENSE`(opencc-js MIT)、
   `shinkansen/lib/vendor/opencc/LICENSE-OpenCC-data`（字典資料 Apache-2.0）
 
+### jieba 詞頻表（僅建置時使用）
+
+- **用途**：產生簡 → 繁詞語交界修正詞組 `shinkansen/lib/zh-convert-fix.txt` 時，
+  以其詞頻判斷交界處的合理斷詞（`tools/build/generate-zh-convert-fix.mjs`）。
+  詞頻表本身不打包進擴充功能
+- **來源**：jieba（github.com/fxsjy/jieba）`jieba/dict.txt`
+- **授權**：MIT License
+
 ## 字型
 
 ### Noto Sans CJK TC（Regular + Bold）
