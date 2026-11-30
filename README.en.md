@@ -219,6 +219,7 @@ Shinkansen has a dedicated pipeline for ASR captions:
 - **AI-driven re-segmentation**: the entire batch of ASR fragments is sent to Gemini, which re-segments by meaning (merges short fragments into full sentences, adds punctuation), then translates. Translated subtitles go from "shattered words" to "complete sentences".
 - **Default "hybrid mode"**: a fast local heuristic shows segmented captions immediately (subsecond, no waiting), while AI segmentation runs in the background and replaces them with the polished version when ready — best of both worlds.
 - **Stable subtitle overlay**: Shinkansen's own overlay completely bypasses YouTube's native caption-segment rendering (which causes "word-by-word popup" behavior); whole sentences appear and disappear cleanly. Auto-shifts up to avoid the progress bar when the controls appear.
+- **Sound descriptions removed**: ASR sound tags such as `[Music]`, `[Applause]`, full-width `［笑聲］` and `♪` are not dialogue, so they are stripped before translation — they never show up as subtitles or cost tokens. The profanity bleep `[ __ ]` stands in for a word mid-sentence, so it is kept for the AI to handle in context.
 - **Toggleable**: if you only want minimum latency with YouTube's original segmentation, uncheck "AI segmentation mode" in the "YouTube subtitles" tab.
 - **Automatically disabled with the Google Translate engine**: AI segmentation needs an LLM, which would call Gemini and incur cost. When the free engine is selected, YouTube's original segmentation is always used — your API key is never touched behind your back.
 
@@ -355,7 +356,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.7.12 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.7.13 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

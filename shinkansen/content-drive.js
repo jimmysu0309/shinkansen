@@ -466,7 +466,7 @@
       SK.sendLog('warn', 'drive', 'SK.ASR helpers not available (load order issue?)');
       return;
     }
-    const rawSegments = SK.ASR.parseJson3(json3, { perLineTiming: true });   // Drive 字幕軌皆 ASR，多行 event 各行獨立 startMs
+    const rawSegments = SK.ASR.parseJson3(json3, { perLineTiming: true, stripSoundTags: true });   // Drive 字幕軌皆 ASR：多行 event 各行獨立 startMs、拿掉 [Music] 等聲音敘述
     SK.sendLog('info', 'drive', 'asr segments parsed', {
       count: rawSegments.length,
       firstStartMs: rawSegments[0]?.startMs,

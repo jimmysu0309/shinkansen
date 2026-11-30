@@ -466,9 +466,16 @@
   //   最後全軌做嚴格遞增保證（相同 startMs 的不同 event 也 +1ms 錯開），讓「startMs 唯一」
   //   成為 ASR 協定可依賴的不變量。非 ASR（人工字幕）不套用：兩行本就同時顯示，同 startMs
   //   語意正確，且 groupId 整組送翻依賴兩行落在同一視窗。
+  //
+  // opts.stripSoundTags（ASR 軌用，2026-11-30）：拿掉聲音敘述標記（見 _stripAsrSoundTags），
+  //   拿掉後變空的行整行丟掉。放在解析層是因為 YouTube ASR 所有下游（LLM 智慧分句 / 滑動視窗 /
+  //   本地分句 / 本地分句 + AI 替換 / overlay 原文顯示）與 Drive ASR 都只吃 parseJson3 的輸出，
+  //   在這裡濾一次即全部路徑生效，不在各路徑各自過濾。人工字幕不套用（[笑] 這類標記可能是
+  //   字幕作者刻意放的）。
   function parseJson3(input, opts) {
     const json = typeof input === 'string' ? JSON.parse(input) : input;
     const perLineTiming = !!(opts && opts.perLineTiming);
+    const stripSoundTags = !!(opts && opts.stripSoundTags);
     const events = (json.events || []).filter(ev => ev && ev.segs);
     const segments = [];
     let groupCounter = 0;
@@ -482,13 +489,20 @@
       // 該行第二次出現的時段不在任何 rawSegments → non-ASR seek 到該視窗不送翻、
       // ASR displayCues 出現空窗。重複文字落到 captionMap 是同 key 覆寫，本來就安全。
       const lines = full.split('\n').map(l => l.trim()).filter(Boolean);
-      const groupId = lines.length > 1 ? groupCounter++ : null;
+      // lineStarts 以「原始行」推算（_json3LineStarts 依 raw 行號對 tOffsetMs），聲音標記過濾
+      // 在其後做，保留下來的行沿用自己原本的 onset
       const lineStarts = perLineTiming
         ? _json3LineStarts(ev, lines.length, events[i + 1])
         : lines.map(() => ev.tStartMs || 0);
+      const kept = [];
       lines.forEach((line, k) => {
-        segments.push({ text: line, normText: normText(line), startMs: lineStarts[k], groupId });
+        const text = stripSoundTags ? _stripAsrSoundTags(line) : line;
+        if (text) kept.push({ text, startMs: lineStarts[k] });
       });
+      const groupId = kept.length > 1 ? groupCounter++ : null;
+      for (const { text, startMs } of kept) {
+        segments.push({ text, normText: normText(text), startMs, groupId });
+      }
     }
     segments.sort((a, b) => a.startMs - b.startMs);   // stable sort：同 startMs 保留原順序
     if (perLineTiming) {
@@ -498,6 +512,16 @@
     }
     return segments;
   }
+
+  // ASR 聲音敘述標記：半形 [Music] / [音樂] / [Applause]、全形 ［笑聲］、連續 ♪，連同前後空白
+  // 一起拿掉（中間留一個空白避免前後單字黏在一起，最後 trim）。
+  // 例外：髒話消音 [ __ ]（括號內只有空白 / 底線）保留——它佔的是句中一個詞的位置，拿掉會讓
+  // 句子缺字（"this is so [ __ ] good" → "this is so good" 語意變了），交給 LLM 依上下文處理。
+  const ASR_SOUND_TAG_RE = /\s*(?:\[(?![\s_]*\])[^\]]*\]|［[^］]*］|♪+)\s*/g;
+  function _stripAsrSoundTags(line) {
+    return String(line || '').replace(ASR_SOUND_TAG_RE, ' ').replace(/\s+/g, ' ').trim();
+  }
+  SK._stripAsrSoundTags = _stripAsrSoundTags;   // regression spec 直接驅動用
 
   // 同一 json3 event 內各行的 startMs（perLineTiming 用，詳見 parseJson3 註解）。
   //   1. word-level 格式：segs 各帶 tOffsetMs,'\n' 之後第一個 seg 的 offset = 該行 onset
@@ -612,10 +636,11 @@
       }
     }
 
-    // ASR 軌先從 URL 判定，parse 時套 perLineTiming（多行 event 各行獨立 startMs，見 parseJson3）
+    // ASR 軌先從 URL 判定，parse 時套 perLineTiming（多行 event 各行獨立 startMs）與
+    // stripSoundTags（拿掉 [Music] 等聲音敘述），見 parseJson3
     let _isAsrUrl = false;
     try { _isAsrUrl = new URL(url, location.href).searchParams.get('kind') === 'asr'; } catch (_) {}
-    const segments = parseCaptionResponse(responseText, { perLineTiming: _isAsrUrl });
+    const segments = parseCaptionResponse(responseText, { perLineTiming: _isAsrUrl, stripSoundTags: _isAsrUrl });
     if (segments.length === 0) return;
 
     const YT = SK.YT;
