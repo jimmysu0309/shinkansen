@@ -3134,6 +3134,17 @@
   }
 
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // manifest 快速鍵挑目標分頁（lib/command-tab.js）：background 問「這頁現在有沒有鍵盤焦點」。
+    // Safari 全螢幕左右分割時「目前視窗」不可靠，多視窗時改用有焦點的那個分頁。
+    // 只有頂層 frame 回應——iframe 的 hasFocus() 通常是 false，不可搶在頂層之前回答；
+    // 頂層的 hasFocus() 在焦點落在自己的 iframe 裡時也是 true。同步回應。
+    if (msg?.type === 'QUERY_FOCUS') {
+      if (window.top !== window) return false;
+      let focused = false;
+      try { focused = document.hasFocus(); } catch (_) { /* 回 false＝交給 background 退回目前視窗 */ }
+      sendResponse({ focused });
+      return;
+    }
     if (msg?.type === 'TRANSLATE_PRESET') {
       handleTranslatePreset(Number(msg.payload?.slot));
       return;

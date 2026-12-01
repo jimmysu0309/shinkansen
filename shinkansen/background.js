@@ -26,6 +26,7 @@ import { codedError } from './lib/bg-error.js'; // 使用者面對錯誤帶 erro
 import { computeBilling, geminiCachedRate, resolveCustomProviderCachedRate, customProviderPricing, withServiceTier } from './lib/billing.js';
 import { createTranslatePipeline } from './lib/translate-pipeline.js';
 import { saveToInstapaper, buildInstapaperPayload } from './lib/instapaper.js'; // 送到 Instapaper（Alt+I 快速鍵路徑）
+import { pickCommandTab } from './lib/command-tab.js'; // manifest 快速鍵挑有鍵盤焦點的分頁（Safari 分割畫面）
 import { planStreamingPartialReuse } from './lib/stream-reuse.js'; // v1.10.61: streaming 批次 missing-only 分流
 import { convertZhBatch, ZH_CONVERT_DIRECTIONS } from './lib/zh-convert.js'; // 簡繁本地互轉（OpenCC 字典，lazy load）
 import './lib/domain-utils.js'; // UMD 副作用載入（掛 globalThis.__SKDomain）：網域術語表 byDomain 比對走與白名單同一份規則
@@ -2453,6 +2454,14 @@ async function handleScanTermRenderings(payload, sender) {
 //   要讓「主要預設」排最前必須改 id 從「translate-preset-2」→「translate-preset-0」,
 //   storage 內仍維持 slot 1/2/3 編號，故 command id 0 → slot 2 mapping 寫死。
 const COMMAND_ID_TO_SLOT = { 0: 2, 1: 1, 3: 3 };
+// manifest 快速鍵的目標分頁：翻譯三鍵與 Alt+I 共用（單一資料源，見 lib/command-tab.js）。
+// QUERY_FOCUS 只問頂層 frame（frameId: 0），iframe 的 hasFocus() 不可搶答。
+function resolveCommandTab() {
+  return pickCommandTab({
+    query: (q) => browser.tabs.query(q),
+    sendMessage: (tabId, msg) => browser.tabs.sendMessage(tabId, msg, { frameId: 0 }),
+  });
+}
 browser.commands.onCommand.addListener(async (command) => {
   // 送到 Instapaper（Alt+I）：走背景 OAuth + fetch，回饋走 content toast。
   if (command === 'send-to-instapaper') {
@@ -2464,7 +2473,7 @@ browser.commands.onCommand.addListener(async (command) => {
   const cmdNum = Number(match[1]);
   const slot = COMMAND_ID_TO_SLOT[cmdNum];
   if (!slot) return;
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const tab = await resolveCommandTab();
   if (!tab?.id) return;
   // 在 chrome://、Chrome Web Store、新分頁等頁面按快速鍵時，該 tab 沒有
   // content script listening,sendMessage 會 reject:
@@ -2529,10 +2538,10 @@ async function generateInstapaperSummary(text, sender) {
   }
 }
 
-// 送到 Instapaper 快速鍵處理：取 active tab → 擷取頁面 HTML → 摘要 → OAuth 簽章 + fetch。
+// 送到 Instapaper 快速鍵處理：取目標分頁（resolveCommandTab）→ 擷取頁面 HTML → 摘要 → OAuth 簽章 + fetch。
 // 回饋透過 INSTAPAPER_TOAST 訊息派給 content（快速鍵無 popup）。
 async function handleSendToInstapaperCommand() {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const tab = await resolveCommandTab();
   if (!tab?.id) return;
   const toast = (status) =>
     browser.tabs.sendMessage(tab.id, { type: 'INSTAPAPER_TOAST', status }).catch(() => {});

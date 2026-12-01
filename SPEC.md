@@ -6,7 +6,7 @@
 - 建立日期：2026-04-08
 - 最後更新：2026-11-17（v2.7.0）
 - 目標平台：Chrome / Firefox / Safari（macOS）/ Safari（iOS・iPadOS），四平台共用同一份 source（Manifest V3）
-- 目前 Extension 版本：2.7.13
+- 目前 Extension 版本：2.7.14
 
 ---
 
@@ -31,7 +31,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 ## 2. 功能範圍
 
-### 2.1 已實作（v2.7.13 為止）
+### 2.1 已實作（v2.7.14 為止）
 
 詳細版本歷史見 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -341,6 +341,7 @@ shinkansen/
 │   ├── constants.js          # 批次翻譯數值常數（content-ns.js 內為鏡像值）
 │   ├── domain-utils.js       # 自動翻譯網站名單的網域正規化 + 比對（content script 共載）
 │   ├── shortcut-utils.js     # 自訂快速鍵 helper（content script 共載）
+│   ├── command-tab.js        # manifest 快速鍵挑目標分頁（多視窗時用有鍵盤焦點的那個，§10）
 │   ├── stream-reuse.js       # streaming 批次 partial-reuse 規劃
 │   ├── logger.js             # 結構化 Log 系統
 │   ├── usage-db.js           # 用量追蹤（IndexedDB）
@@ -595,6 +596,8 @@ shinkansen/
 | Alt+I（Opt+I） | `send-to-instapaper` | — | 送到 Instapaper（§3.11） |
 
 行為：閒置按 → 啟動對應 preset 翻譯；翻譯中按 → 立即取消還原；已翻譯按任一 → 還原原文。
+
+目標分頁：上表五個 manifest 快速鍵作用在有鍵盤焦點的分頁。開著多個視窗時（含 Safari 全螢幕左右分割），以各視窗前景分頁的頁面焦點判定，恰好一個有焦點才改用它；焦點在網址列、判不出、或頁面沒有 Shinkansen 內容腳本（新分頁、瀏覽器內建頁）時，退回瀏覽器回報的目前視窗。實作見 SPEC-PRIVATE §10。
 
 ### 10.1 自訂快速鍵（in-page recorder）
 
