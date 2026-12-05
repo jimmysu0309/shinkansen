@@ -2793,9 +2793,13 @@
   // innerHTML，按復原以 LIFO 順序整段還原。樣式走 closed Shadow DOM +
   // Constructable Stylesheet（CSP-safe，同 content-toast.js 的 v1.10.63 教訓）。
   let editBarHost = null;
-  let editBarEls = null; // { bar, hint, undoBtn, doneBtn }
-  const editPreEditHTML = new Map(); // el → 進入編輯後首次改動前的 innerHTML
-  const editUndoOrder = [];          // 首次改動順序 stack（LIFO 復原）
+  let editBarEls = null; // { bar, hint, findToggleBtn, undoBtn, doneBtn, findInput, … }
+  // 復原 stack（LIFO）：每筆 = 一步可復原的改動，items 記下該步「改動前」各段落的
+  // innerHTML。kind 'typing' = 在某段落打字 / 貼上（同一段落連續編輯併成一筆）；
+  // 'replace' = 一次搜尋取代（「全部取代」動到的所有段落併成一筆，按一次復原整批還原）。
+  // 嚴格 LIFO，所以每筆快照還原時段落必然回到該步之前的狀態
+  const editUndoStack = [];
+  const EDIT_UNDO_MAX = 200;
 
   const EDIT_BAR_CSS = `
       :host, * { box-sizing: border-box; }
@@ -2806,10 +2810,10 @@
         left: 50%;
         transform: translateX(-50%);
         display: none;
-        align-items: center;
-        gap: 12px;
+        flex-direction: column;
+        gap: 10px;
         max-width: calc(100vw - 32px);
-        padding: 10px 12px 10px 16px;
+        padding: 10px 12px;
         background: rgba(28, 33, 43, .96);
         color: #e8eaed;
         border-radius: 12px;
@@ -2818,27 +2822,84 @@
         white-space: nowrap;
       }
       .bar.show { display: flex; }
+      .main-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-left: 4px;
+      }
       .hint {
+        flex: 1 1 auto;
+        min-width: 0;
+        margin-right: 4px;
         font-weight: 500;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .btn {
+        flex: none;
         cursor: pointer;
         font: inherit;
         font-weight: 600;
         border: none;
         border-radius: 8px;
-        padding: 6px 14px;
+        height: 30px;
+        padding: 0 14px;
         background: transparent;
         user-select: none;
         -webkit-user-select: none;
       }
+      .btn:disabled { opacity: .45; cursor: default; }
       .btn-undo { color: #9aa0a6; }
       .btn-undo:not(:disabled):hover { color: #ffffff; background: rgba(255, 255, 255, .08); }
-      .btn-undo:disabled { opacity: .45; cursor: default; }
       .btn-done { background: #2f6fed; color: #ffffff; }
       .btn-done:hover { background: #2861d4; }
+      /* 次要鈕（搜尋取代開關 / 取代 / 全部取代 / 上下一個）：同一套淡底 */
+      .btn-sub { color: #e8eaed; background: rgba(255, 255, 255, .1); padding: 0 12px; }
+      .btn-sub:not(:disabled):hover { background: rgba(255, 255, 255, .18); }
+      .btn-sub[aria-expanded="true"] { box-shadow: inset 0 0 0 2px #6ea0ff; }
+      .btn-nav { width: 30px; padding: 0; }
+
+      /* 搜尋取代列：寬版單列四欄，窄版兩列兩欄（兩個輸入框同欄 → 左右邊緣對齊） */
+      .find-row {
+        display: none;
+        grid-template-columns: 168px auto 168px auto; /* 兩個輸入框等寬 */
+        align-items: center;
+        gap: 8px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid rgba(255, 255, 255, .12);
+      }
+      .bar.find-open .find-row { display: grid; }
+      .field {
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        padding: 0 8px;
+        font: inherit;
+        color: #ffffff;
+        background: rgba(255, 255, 255, .08);
+        border: 1px solid rgba(255, 255, 255, .2);
+        border-radius: 8px;
+        outline: none;
+      }
+      .field::placeholder { color: #8b9198; }
+      .field:focus { border-color: #6ea0ff; }
+      .cluster { display: flex; align-items: center; gap: 6px; }
+      .count {
+        width: 64px;
+        text-align: center;
+        color: #9aa0a6;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      @media (max-width: 760px) {
+        .bar.find-open { width: min(calc(100vw - 32px), 520px); }
+        .find-row { grid-template-columns: minmax(0, 1fr) auto; }
+      }
+      /* 觸控裝置：輸入框字級 < 16px 時 iOS Safari 聚焦會自動放大整頁 */
+      @media (pointer: coarse) {
+        .field { font-size: 16px; }
+      }
   `;
 
   function ensureEditBar() {
@@ -2856,32 +2917,114 @@
       styleEl.textContent = EDIT_BAR_CSS;
       shadow.appendChild(styleEl);
     }
-    const bar = document.createElement('div');
-    bar.className = 'bar';
-    const hint = document.createElement('span');
-    hint.className = 'hint';
-    const undoBtn = document.createElement('button');
-    undoBtn.className = 'btn btn-undo';
-    undoBtn.addEventListener('click', editBarUndo);
-    const doneBtn = document.createElement('button');
-    doneBtn.className = 'btn btn-done';
-    doneBtn.addEventListener('click', () => toggleEditMode(false));
-    bar.append(hint, undoBtn, doneBtn);
+    const mk = (tag, className) => {
+      const el = document.createElement(tag);
+      el.className = className;
+      if (tag === 'button') el.type = 'button';
+      return el;
+    };
+    const bar = mk('div', 'bar');
+
+    // 搜尋取代列（預設收合，按主列「搜尋取代」展開）
+    const findRow = mk('div', 'find-row');
+    const findInput = mk('input', 'field');
+    const replaceInput = mk('input', 'field');
+    for (const input of [findInput, replaceInput]) {
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.setAttribute('autocapitalize', 'off');
+    }
+    const count = mk('span', 'count');
+    const prevBtn = mk('button', 'btn btn-sub btn-nav');
+    prevBtn.textContent = '↑';
+    const nextBtn = mk('button', 'btn btn-sub btn-nav');
+    nextBtn.textContent = '↓';
+    const navCluster = mk('div', 'cluster');
+    navCluster.append(count, prevBtn, nextBtn);
+    const replaceBtn = mk('button', 'btn btn-sub');
+    const replaceAllBtn = mk('button', 'btn btn-sub');
+    const replaceCluster = mk('div', 'cluster');
+    replaceCluster.append(replaceBtn, replaceAllBtn);
+    findRow.append(findInput, navCluster, replaceInput, replaceCluster);
+
+    // 主列：提示 + 搜尋取代開關 + 復原 + 完成
+    const mainRow = mk('div', 'main-row');
+    const hint = mk('span', 'hint');
+    hint.setAttribute('aria-live', 'polite');
+    const findToggleBtn = mk('button', 'btn btn-sub');
+    findToggleBtn.setAttribute('aria-expanded', 'false');
+    const undoBtn = mk('button', 'btn btn-undo');
+    const doneBtn = mk('button', 'btn btn-done');
+    mainRow.append(hint, findToggleBtn, undoBtn, doneBtn);
+
+    bar.append(findRow, mainRow);
     shadow.appendChild(bar);
-    editBarEls = { bar, hint, undoBtn, doneBtn };
+    editBarEls = {
+      bar, hint, findToggleBtn, undoBtn, doneBtn,
+      findInput, replaceInput, count, prevBtn, nextBtn, replaceBtn, replaceAllBtn,
+    };
+
+    undoBtn.addEventListener('click', editBarUndo);
+    doneBtn.addEventListener('click', () => toggleEditMode(false));
+    findToggleBtn.addEventListener('click', () => setEditFindOpen(!editFindOpen));
+    prevBtn.addEventListener('click', () => editFindStep(-1));
+    nextBtn.addEventListener('click', () => editFindStep(1));
+    replaceBtn.addEventListener('click', editFindReplaceCurrent);
+    replaceAllBtn.addEventListener('click', editFindReplaceAll);
+    findInput.addEventListener('input', () => recomputeEditFind({ fromViewport: true, reveal: true }));
+    const onFieldKeyDown = (e) => {
+      // 輸入法組字中的 Enter / Esc 是給輸入法用的，不當成指令
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setEditFindOpen(false);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (e.target === replaceInput) editFindReplaceCurrent();
+        else editFindStep(e.shiftKey ? -1 : 1);
+      }
+    };
+    findInput.addEventListener('keydown', onFieldKeyDown);
+    replaceInput.addEventListener('keydown', onFieldKeyDown);
+    // 工具列內的按鍵不外流給頁面（頁面自己的單鍵快速鍵會把打進搜尋框的字當指令）
+    for (const type of ['keydown', 'keyup', 'keypress']) {
+      bar.addEventListener(type, (e) => e.stopPropagation());
+    }
     return editBarEls;
   }
 
   function updateEditBarUndoState() {
-    if (editBarEls) editBarEls.undoBtn.disabled = editUndoOrder.length === 0;
+    if (editBarEls) editBarEls.undoBtn.disabled = editUndoStack.length === 0;
+  }
+
+  // 主列提示文字：預設是操作提示；「全部取代」後暫時改顯示取代處數
+  let editHintTimer = null;
+  function setEditHint(statusText) {
+    if (!editBarEls) return;
+    clearTimeout(editHintTimer);
+    editHintTimer = null;
+    editBarEls.hint.textContent = statusText || SK.t('editbar.hint');
+    if (statusText) editHintTimer = setTimeout(() => setEditHint(null), 4000);
   }
 
   function showEditBar() {
     const els = ensureEditBar();
     // 文字每次顯示時套用（UI 語言可能在 session 中切換）
-    els.hint.textContent = SK.t('editbar.hint');
+    setEditHint(null);
     els.undoBtn.textContent = SK.t('editbar.undo');
     els.doneBtn.textContent = SK.t('editbar.done');
+    // 搜尋取代字串與文件翻譯編輯頁共用同一組 dict key（同一個功能的同一套用語）
+    els.findToggleBtn.textContent = SK.t('doc.edit.btn.find');
+    els.findInput.placeholder = SK.t('doc.edit.find.placeholder');
+    els.replaceInput.placeholder = SK.t('doc.edit.find.replacePlaceholder');
+    els.prevBtn.title = SK.t('doc.edit.find.btn.prev.title');
+    els.nextBtn.title = SK.t('doc.edit.find.btn.next.title');
+    els.prevBtn.setAttribute('aria-label', els.prevBtn.title);
+    els.nextBtn.setAttribute('aria-label', els.nextBtn.title);
+    els.replaceBtn.textContent = SK.t('doc.edit.find.btn.replace');
+    els.replaceAllBtn.textContent = SK.t('doc.edit.find.btn.replaceAll');
+    updateEditFindUi();
     updateEditBarUndoState();
     if (!editBarHost.isConnected) {
       (document.body || document.documentElement).appendChild(editBarHost);
@@ -2890,6 +3033,7 @@
   }
 
   function hideEditBar() {
+    setEditFindOpen(false);
     if (editBarEls) editBarEls.bar.classList.remove('show');
   }
 
@@ -2922,12 +3066,19 @@
     isEditableHost: (el) => el.hasAttribute('data-shinkansen-translated'),
   });
 
-  // 首次改動時快照該段落的原始譯文(beforeinput 路徑與 paste 路徑共用)
-  function snapshotEditEl(el) {
-    if (!el || editPreEditHTML.has(el)) return;
-    editPreEditHTML.set(el, el.innerHTML);
-    editUndoOrder.push(el);
+  function pushEditUndo(kind, elements) {
+    editUndoStack.push({ kind, items: elements.map((el) => ({ el, html: el.innerHTML })) });
+    if (editUndoStack.length > EDIT_UNDO_MAX) editUndoStack.shift();
     updateEditBarUndoState();
+  }
+
+  // 打字 / 貼上改動前快照該段落（beforeinput 路徑與 paste 路徑共用）。同一段落的
+  // 連續編輯併成一筆：stack 頂端已是這個段落的打字快照就不再疊
+  function snapshotEditEl(el) {
+    if (!el) return;
+    const top = editUndoStack[editUndoStack.length - 1];
+    if (top && top.kind === 'typing' && top.items[0].el === el) return;
+    pushEditUndo('typing', [el]);
   }
 
   // beforeinput 在 DOM 改動「之前」發火——首次改動時快照該段落的原始譯文
@@ -2941,20 +3092,140 @@
   }
 
   function editBarUndo() {
-    const el = editUndoOrder.pop();
-    if (el && editPreEditHTML.has(el)) {
-      if (el.isConnected) el.innerHTML = editPreEditHTML.get(el);
-      editPreEditHTML.delete(el);
+    const entry = editUndoStack.pop();
+    if (entry) {
+      for (const { el, html } of entry.items) {
+        if (el.isConnected) el.innerHTML = html;
+      }
     }
     // innerHTML 整段還原後 pending anchor 已 detach,順手清補位狀態
     editLinkRepair.reset();
     updateEditBarUndoState();
+    // 還原換掉了文字節點，搜尋命中要重算（停在原本那一筆附近，不捲動畫面）
+    if (editFindOpen) recomputeEditFind();
   }
 
   function resetEditUndoStack() {
-    editPreEditHTML.clear();
-    editUndoOrder.length = 0;
+    editUndoStack.length = 0;
     editLinkRepair.reset();
+  }
+
+  // ─── 編輯模式搜尋取代 ─────────────────────────────────
+  // 範圍 = 編輯模式下所有可編輯的譯文段落。搜尋 / 取代 / 命中導覽與標示（含「英文換
+  // 中文時移除單字前後空格」的格式修正）在 lib/edit-find-replace.js，與文件翻譯的
+  // EPUB 預覽共用；這裡只管工具列 UI 與復原 stack 的接線。
+  // 命中標示的樣式在 content.css（::highlight 規則）
+  const EDIT_FIND_HL = 'shinkansen-find';
+  const EDIT_FIND_HL_CURRENT = 'shinkansen-find-current';
+  let editFindOpen = false;
+  let editFindRecomputeTimer = null;
+
+  // 可編輯譯文段落（巢狀時只取最外層，文字不重複計）
+  function editFindRoots() {
+    const sel = '[data-shinkansen-translated][contenteditable="true"]';
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      if (el.parentElement && el.parentElement.closest(sel)) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  const editFinder = window.__SKEditFindReplace.createDomFinder({
+    getRoots: editFindRoots,
+    highlightNames: { all: EDIT_FIND_HL, current: EDIT_FIND_HL_CURRENT },
+  });
+
+  function updateEditFindUi() {
+    if (!editBarEls) return;
+    const total = editFinder.total();
+    editBarEls.count.textContent = `${editFinder.currentIndex() + 1} / ${total}`;
+    const empty = total === 0;
+    editBarEls.prevBtn.disabled = empty;
+    editBarEls.nextBtn.disabled = empty;
+    editBarEls.replaceBtn.disabled = empty;
+    editBarEls.replaceAllBtn.disabled = empty;
+  }
+
+  // 把當前命中捲進可視範圍（已在畫面內、沒被工具列遮住就不動）
+  function revealEditFindCurrent() {
+    if (!editBarEls) return;
+    editFinder.reveal({ bottom: editBarEls.bar.getBoundingClientRect().top || window.innerHeight });
+  }
+
+  // 重算命中。opts 見 lib createDomFinder.recompute(anchor / fromViewport);
+  // opts.reveal：是否把當前命中捲進畫面
+  function recomputeEditFind(opts = {}) {
+    clearTimeout(editFindRecomputeTimer);
+    editFindRecomputeTimer = null;
+    const query = editFindOpen && editBarEls ? editBarEls.findInput.value : '';
+    editFinder.recompute(query, opts);
+    updateEditFindUi();
+    if (opts.reveal) revealEditFindCurrent();
+  }
+
+  function editFindStep(direction) {
+    editFinder.step(direction);
+    updateEditFindUi();
+    revealEditFindCurrent();
+  }
+
+  function pushEditReplaceUndo(items) {
+    editUndoStack.push({ kind: 'replace', items });
+    if (editUndoStack.length > EDIT_UNDO_MAX) editUndoStack.shift();
+    updateEditBarUndoState();
+  }
+
+  // 個別取代：只換當前命中，然後自動跳到下一筆
+  function editFindReplaceCurrent() {
+    if (!editBarEls) return;
+    const r = editFinder.replaceCurrent(editBarEls.findInput.value, editBarEls.replaceInput.value);
+    if (!r) return;
+    // 沒有實際改動（例：取代內容與原文完全相同）就不留空的復原步驟
+    if (r.changed) pushEditReplaceUndo([{ el: r.root, html: r.html }]);
+    editLinkRepair.reset();
+    recomputeEditFind({ anchor: r.anchor, reveal: true });
+  }
+
+  // 全部取代：所有命中一次換掉，整批算一步復原
+  function editFindReplaceAll() {
+    if (!editBarEls || editFinder.total() === 0) return;
+    const r = editFinder.replaceAll(editBarEls.findInput.value, editBarEls.replaceInput.value);
+    if (r.items.length > 0) pushEditReplaceUndo(r.items);
+    editLinkRepair.reset();
+    recomputeEditFind();
+    setEditHint(SK.t('doc.edit.find.replaceCount', { n: r.count }));
+    SK.sendLog('info', 'system', 'edit mode replace all', { replaced: r.count, elements: r.items.length });
+  }
+
+  function setEditFindOpen(open) {
+    if (!editBarEls) return;
+    editFindOpen = !!open;
+    editBarEls.bar.classList.toggle('find-open', editFindOpen);
+    editBarEls.findToggleBtn.setAttribute('aria-expanded', editFindOpen ? 'true' : 'false');
+    if (!editFindOpen) {
+      clearTimeout(editFindRecomputeTimer);
+      editFindRecomputeTimer = null;
+      editFinder.clear();
+      updateEditFindUi();
+      setEditHint(null);
+      return;
+    }
+    // 開啟時若頁面上正選著一小段譯文，直接帶進搜尋框
+    const picked = String(window.getSelection?.() || '');
+    if (picked && picked.length <= 100 && !/[\r\n]/.test(picked)) {
+      editBarEls.findInput.value = picked;
+    }
+    recomputeEditFind({ fromViewport: true, reveal: true });
+    editBarEls.findInput.focus();
+    editBarEls.findInput.select();
+  }
+
+  // 搜尋列開著時使用者直接在段落裡打字 → 文字變了，命中稍後重算（不捲動畫面）
+  function onEditInputForFind(e) {
+    if (!editFindOpen || e.target === editBarHost) return;
+    clearTimeout(editFindRecomputeTimer);
+    editFindRecomputeTimer = setTimeout(() => recomputeEditFind(), 150);
   }
 
   function toggleEditMode(forceState) {
@@ -2994,6 +3265,7 @@
       document.addEventListener('compositionend', editLinkRepair.onCompositionEnd, true);
       document.addEventListener('pointerdown', editLinkRepair.onPointerDown, true);
       document.addEventListener('keydown', editLinkRepair.onKeyDown, true);
+      document.addEventListener('input', onEditInputForFind, true);
       showEditBar();
     } else {
       document.removeEventListener('beforeinput', onEditBeforeInput, true);
@@ -3002,6 +3274,7 @@
       document.removeEventListener('compositionend', editLinkRepair.onCompositionEnd, true);
       document.removeEventListener('pointerdown', editLinkRepair.onPointerDown, true);
       document.removeEventListener('keydown', editLinkRepair.onKeyDown, true);
+      document.removeEventListener('input', onEditInputForFind, true);
       hideEditBar();
     }
     editModeActive = enable;
@@ -3437,12 +3710,57 @@
         visible: !!(editBarEls && editBarEls.bar.classList.contains('show')),
         hintText: editBarEls ? editBarEls.hint.textContent : null,
         undoDisabled: editBarEls ? editBarEls.undoBtn.disabled : null,
-        undoStackSize: editUndoOrder.length,
+        undoStackSize: editUndoStack.length,
       };
     },
     testEditBarUndo() {
       editBarUndo();
-      return { undoStackSize: editUndoOrder.length };
+      return { undoStackSize: editUndoStack.length };
+    },
+    // 編輯模式搜尋取代 test hook（工具列在 closed Shadow DOM 內，spec 查不到元素）。
+    // state() 另回各控制項的畫面座標，讓 spec 能用真實滑鼠點擊 + 鍵盤輸入走完整條
+    // 事件接線，而不是只呼叫內部函式
+    testEditFind() {
+      const rectOf = (el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      };
+      return {
+        setOpen(open) { setEditFindOpen(open); },
+        setQuery(q) {
+          editBarEls.findInput.value = q;
+          recomputeEditFind({ fromViewport: true, reveal: true });
+        },
+        setReplacement(r) { editBarEls.replaceInput.value = r; },
+        step(direction) { editFindStep(direction); },
+        replaceCurrent() { editFindReplaceCurrent(); },
+        replaceAll() { editFindReplaceAll(); },
+        state() {
+          const hl = editFinder._highlightSizes();
+          const rects = {};
+          if (editBarEls) {
+            for (const key of ['bar', 'findToggleBtn', 'undoBtn', 'doneBtn', 'findInput',
+              'replaceInput', 'prevBtn', 'nextBtn', 'replaceBtn', 'replaceAllBtn']) {
+              rects[key] = rectOf(editBarEls[key]);
+            }
+          }
+          return {
+            open: editFindOpen,
+            query: editBarEls ? editBarEls.findInput.value : null,
+            total: editFinder.total(),
+            current: editFinder.currentIndex(),
+            countText: editBarEls ? editBarEls.count.textContent : null,
+            hintText: editBarEls ? editBarEls.hint.textContent : null,
+            replaceDisabled: editBarEls ? editBarEls.replaceBtn.disabled : null,
+            replaceAllDisabled: editBarEls ? editBarEls.replaceAllBtn.disabled : null,
+            highlightSupported: editFinder.highlightSupported(),
+            highlightOthers: hl.others,
+            highlightCurrent: hl.current,
+            undoStackSize: editUndoStack.length,
+            rects,
+          };
+        },
+      };
     },
     testEditBarDone() {
       // 等同按下工具列「完成」

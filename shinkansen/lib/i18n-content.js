@@ -1,7 +1,7 @@
 // lib/i18n-content.js — content script 專用 i18n 子集（GENERATED，不可手改）
 //
 // 由 tools/build/generate-i18n-content.mjs 從 lib/i18n.js 產出：runtime 原封不動，8 語 dict 只留
-// content script（manifest content_scripts）用得到的 86 個 key。完整 dict 仍是
+// content script（manifest content_scripts）用得到的 94 個 key。完整 dict 仍是
 // lib/i18n.js（popup / options / translate-doc 載入）；改字串一律改 i18n.js 再重生本檔。
 // test/unit/i18n-content-subset.spec.js 鎖「本檔 = 重生結果」與「子集值 = 完整 dict 值」。
 //
@@ -97,6 +97,14 @@
     'floating.featureMenu': '功能選單',
     'floating.ytSubtitleOn': '啟動字幕翻譯',
     'floating.ytSubtitleOff': '關閉字幕翻譯',
+    'doc.edit.find.placeholder': '搜尋譯文',
+    'doc.edit.find.replaceCount': '已取代 {n} 處',
+    'doc.edit.find.btn.prev.title': '上一個 (Shift+Enter)',
+    'doc.edit.find.btn.next.title': '下一個 (Enter)',
+    'doc.edit.find.replacePlaceholder': '取代為',
+    'doc.edit.find.btn.replace': '取代',
+    'doc.edit.find.btn.replaceAll': '全部取代',
+    'doc.edit.btn.find': '搜尋取代',
   };
   // === ZH_TW_DICT_END ===
 
@@ -189,6 +197,14 @@
     'floating.featureMenu': '功能菜单',
     'floating.ytSubtitleOn': '启动字幕翻译',
     'floating.ytSubtitleOff': '关闭字幕翻译',
+    'doc.edit.find.placeholder': '搜索译文',
+    'doc.edit.find.replaceCount': '已替换 {n} 处',
+    'doc.edit.find.btn.prev.title': '上一个 (Shift+Enter)',
+    'doc.edit.find.btn.next.title': '下一个 (Enter)',
+    'doc.edit.find.replacePlaceholder': '替换为',
+    'doc.edit.find.btn.replace': '替换',
+    'doc.edit.find.btn.replaceAll': '全部替换',
+    'doc.edit.btn.find': '查找替换',
   };
   // === ZH_CN_DICT_END ===
 
@@ -281,6 +297,14 @@
     'floating.featureMenu': 'Menu',
     'floating.ytSubtitleOn': 'Translate subtitles',
     'floating.ytSubtitleOff': 'Stop subtitle translation',
+    'doc.edit.find.placeholder': 'Search translation',
+    'doc.edit.find.replaceCount': 'Replaced {n}',
+    'doc.edit.find.btn.prev.title': 'Previous (Shift+Enter)',
+    'doc.edit.find.btn.next.title': 'Next (Enter)',
+    'doc.edit.find.replacePlaceholder': 'Replace with',
+    'doc.edit.find.btn.replace': 'Replace',
+    'doc.edit.find.btn.replaceAll': 'Replace all',
+    'doc.edit.btn.find': 'Find & replace',
   };
   // === EN_DICT_END ===
 
@@ -373,6 +397,14 @@
     'floating.featureMenu': 'メニュー',
     'floating.ytSubtitleOn': '字幕を翻訳',
     'floating.ytSubtitleOff': '字幕翻訳を停止',
+    'doc.edit.find.placeholder': '訳文を検索',
+    'doc.edit.find.replaceCount': '{n} 箇所置換しました',
+    'doc.edit.find.btn.prev.title': '前へ (Shift+Enter)',
+    'doc.edit.find.btn.next.title': '次へ (Enter)',
+    'doc.edit.find.replacePlaceholder': '置換',
+    'doc.edit.find.btn.replace': '置換',
+    'doc.edit.find.btn.replaceAll': 'すべて置換',
+    'doc.edit.btn.find': '検索と置換',
   };
   // === JA_DICT_END ===
 
@@ -465,6 +497,14 @@
     'floating.featureMenu': '메뉴',
     'floating.ytSubtitleOn': '자막 번역 시작',
     'floating.ytSubtitleOff': '자막 번역 중지',
+    'doc.edit.find.placeholder': '번역 검색',
+    'doc.edit.find.replaceCount': '{n} 항목 바뀜',
+    'doc.edit.find.btn.prev.title': '이전 (Shift+Enter)',
+    'doc.edit.find.btn.next.title': '다음 (Enter)',
+    'doc.edit.find.replacePlaceholder': '바꿀 내용',
+    'doc.edit.find.btn.replace': '바꾸기',
+    'doc.edit.find.btn.replaceAll': '모두 바꾸기',
+    'doc.edit.btn.find': '찾기 및 바꾸기',
   };
   // === KO_DICT_END ===
   // === ES_DICT_START ===
@@ -556,6 +596,14 @@
     'floating.featureMenu': 'Menú',
     'floating.ytSubtitleOn': 'Traducir subtítulos',
     'floating.ytSubtitleOff': 'Detener traducción de subtítulos',
+    'doc.edit.find.placeholder': 'Buscar traducción',
+    'doc.edit.find.replaceCount': '{n} reemplazado(s)',
+    'doc.edit.find.btn.prev.title': 'Anterior (Shift+Enter)',
+    'doc.edit.find.btn.next.title': 'Siguiente (Enter)',
+    'doc.edit.find.replacePlaceholder': 'Reemplazar por',
+    'doc.edit.find.btn.replace': 'Reemplazar',
+    'doc.edit.find.btn.replaceAll': 'Reemplazar todo',
+    'doc.edit.btn.find': 'Buscar y reemplazar',
   };
   // === ES_DICT_END ===
   // === FR_DICT_START ===
@@ -647,6 +695,14 @@
     'floating.featureMenu': 'Menu',
     'floating.ytSubtitleOn': 'Traduire les sous-titres',
     'floating.ytSubtitleOff': 'Arrêter la traduction des sous-titres',
+    'doc.edit.find.placeholder': 'Rechercher dans la traduction',
+    'doc.edit.find.replaceCount': '{n} remplacement(s)',
+    'doc.edit.find.btn.prev.title': 'Précédent (Shift+Entrée)',
+    'doc.edit.find.btn.next.title': 'Suivant (Entrée)',
+    'doc.edit.find.replacePlaceholder': 'Remplacer par',
+    'doc.edit.find.btn.replace': 'Remplacer',
+    'doc.edit.find.btn.replaceAll': 'Tout remplacer',
+    'doc.edit.btn.find': 'Rechercher et remplacer',
   };
   // === FR_DICT_END ===
   // === DE_DICT_START ===
@@ -738,6 +794,14 @@
     'floating.featureMenu': 'Menü',
     'floating.ytSubtitleOn': 'Untertitel übersetzen',
     'floating.ytSubtitleOff': 'Untertitelübersetzung stoppen',
+    'doc.edit.find.placeholder': 'Übersetzung durchsuchen',
+    'doc.edit.find.replaceCount': '{n} ersetzt',
+    'doc.edit.find.btn.prev.title': 'Zurück (Shift+Enter)',
+    'doc.edit.find.btn.next.title': 'Weiter (Enter)',
+    'doc.edit.find.replacePlaceholder': 'Ersetzen durch',
+    'doc.edit.find.btn.replace': 'Ersetzen',
+    'doc.edit.find.btn.replaceAll': 'Alle ersetzen',
+    'doc.edit.btn.find': 'Suchen & Ersetzen',
   };
   // === DE_DICT_END ===
 

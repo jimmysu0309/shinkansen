@@ -15,6 +15,18 @@
   outline-color: rgba(0, 113, 227, 0.7) !important;
 }
 
+/* 編輯譯文模式的搜尋取代：命中標示走 CSS Custom Highlight API（content.js 只登記
+ * Range，不在譯文裡插任何元素）。當前命中用深橘底 + 底線雙通道，與其他命中區分 */
+::highlight(shinkansen-find) {
+  background-color: rgba(255, 214, 10, 0.55);
+  color: #000;
+}
+::highlight(shinkansen-find-current) {
+  background-color: #ff8a00;
+  color: #000;
+  text-decoration: underline;
+}
+
 /* v1.0.22: grid cell 翻譯排版修正 —— 序列化→注入過程中佔位符重建
  * 可能產生 <br>，在 ARIA grid 的單行排版裡會撐破行高。
  * 隱藏 <br> 讓文字維持同一行，由原本的 overflow:hidden + text-overflow:ellipsis 截斷。 */

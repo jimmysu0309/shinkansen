@@ -1405,6 +1405,32 @@ function _syncPromptTextareaToTarget(textareaId, hintId, getEffectiveFn) {
   } else {
     if (hint) hint.hidden = false;
   }
+  _updatePromptStatusBadge(textareaId, getEffectiveFn);
+}
+
+// Prompt 欄位旁的「預設 / 已自訂」標示。判定與 runtime 同源（isPromptUnchangedFromAnyTargetDefault
+// = lib/storage.js _buildEffective 用的那一條），標「預設」的就是會自動跟著新版預設走的。
+// data-i18n 一併掛上，介面語言切換時 applyI18n 會重翻。
+const PROMPT_STATUS_FIELDS = [
+  ['systemInstruction', getEffectiveSystemPrompt],
+  ['glossaryPrompt', getEffectiveGlossaryPrompt],
+  ['ytSystemPrompt', getEffectiveSubtitleSystemPrompt],
+  ['cp-systemPrompt', getEffectiveSystemPrompt],
+];
+function _updatePromptStatusBadge(textareaId, getEffectiveFn) {
+  const textarea = $(textareaId);
+  const badge = $(`${textareaId}-status`);
+  if (!textarea || !badge) return;
+  const isDefault = isPromptUnchangedFromAnyTargetDefault(textarea.value || '', getEffectiveFn);
+  const key = isDefault ? 'options.prompt.status.default' : 'options.prompt.status.custom';
+  badge.dataset.i18n = key;
+  badge.textContent = _t(key);
+  badge.classList.toggle('is-custom', !isDefault);
+  badge.hidden = false;
+}
+// 打字當下即時更新標示（只動標示，不覆寫欄位內容）
+for (const [id, fn] of PROMPT_STATUS_FIELDS) {
+  $(id)?.addEventListener('input', () => _updatePromptStatusBadge(id, fn));
 }
 
 // 四個 textarea 一起跑(主翻譯 / 術語表抽取 / YouTube 字幕 / 自訂模型)

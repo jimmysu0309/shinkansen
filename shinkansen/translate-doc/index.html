@@ -11,6 +11,7 @@
   <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'">
   <title data-i18n="doc.title">翻譯文件 — Shinkansen</title>
   <link rel="stylesheet" href="index.css">
+  <link rel="stylesheet" href="../lib/native-controls.css">
 </head>
 <body>
   <!-- 手機直向時蓋滿畫面的「請轉成橫向」提示（index.css：body.runtime-phone + orientation: portrait 才顯示；
@@ -162,9 +163,19 @@
         </div>
         <h2 class="result-title" id="epub-preview-title"></h2>
         <div class="epub-sr-bar">
+          <!-- 兩組各自成列：空間不夠時整組換行，兩個輸入框左右邊緣對齊 -->
+          <div class="epub-sr-group">
           <input type="text" id="epub-sr-find" data-i18n-attr-placeholder="doc.epub.sr.find" placeholder="搜尋譯文…">
+          <span id="epub-sr-count" class="edit-find-count">0 / 0</span>
+          <button id="epub-sr-prev" class="secondary-btn" type="button" disabled title="上一個 (Shift+Enter)" data-i18n-attr-title="doc.edit.find.btn.prev.title">↑</button>
+          <button id="epub-sr-next" class="secondary-btn" type="button" disabled title="下一個 (Enter)" data-i18n-attr-title="doc.edit.find.btn.next.title">↓</button>
+          </div>
+          <div class="epub-sr-group">
           <input type="text" id="epub-sr-replace" data-i18n-attr-placeholder="doc.epub.sr.replace" placeholder="取代為…">
+          <button id="epub-sr-replace-one" class="secondary-btn" type="button" disabled data-i18n="doc.edit.find.btn.replace">取代</button>
           <button id="epub-sr-apply" class="secondary-btn" type="button" data-i18n="doc.epub.sr.apply">全部取代</button>
+          <button id="epub-sr-undo" class="secondary-btn" type="button" disabled data-i18n="editbar.undo">復原</button>
+          </div>
           <span id="epub-sr-status" class="settings-hint"></span>
         </div>
       </div>
@@ -365,6 +376,7 @@
         <input type="text" id="edit-replace-input" class="edit-find-input" placeholder="取代為" data-i18n-attr-placeholder="doc.edit.find.replacePlaceholder">
         <button id="edit-replace-btn" class="secondary-btn" type="button" title="取代當前" data-i18n="doc.edit.find.btn.replace" data-i18n-attr-title="doc.edit.find.btn.replace.title">取代</button>
         <button id="edit-replace-all-btn" class="secondary-btn" type="button" title="全部取代" data-i18n="doc.edit.find.btn.replaceAll" data-i18n-attr-title="doc.edit.find.btn.replaceAll.title">全部取代</button>
+        <button id="edit-find-undo-btn" class="secondary-btn" type="button" disabled data-i18n="editbar.undo">復原</button>
         <span class="edit-toolbar-spacer"></span>
         <button id="edit-find-close-btn" class="secondary-btn" type="button" title="關閉 (Esc)" data-i18n-attr-title="doc.edit.find.btn.close.title">×</button>
       </div>
@@ -490,6 +502,7 @@
   <script src="../content-serialize.js"></script>
   <script src="../lib/i18n.js"></script>
   <script src="../lib/edit-link-repair.js"></script>
+  <script src="../lib/edit-find-replace.js"></script>
   <script type="module" src="index.js"></script>
 </body>
 </html>

@@ -1439,7 +1439,29 @@ body:has(#stage-glossary:not([hidden])) .app-footer {
   border-radius: 4px;
   font-family: var(--font);
   font-size: 13px;
-  flex: 0 1 220px;
+  flex: 0 1 200px; /* 兩個輸入框同一組 flex 設定 → 空間夠時等寬 */
+  min-width: 80px;
+}
+.epub-sr-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.epub-sr-bar button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* 預覽搜尋命中標示（CSS Custom Highlight API，index.js 只登記 Range、不改譯文 DOM）。
+   當前命中用深橘底 + 底線雙通道，與其他命中區分 */
+::highlight(shinkansen-find) {
+  background-color: rgba(255, 214, 10, 0.55);
+  color: #000;
+}
+::highlight(shinkansen-find-current) {
+  background-color: #ff8a00;
+  color: #000;
+  text-decoration: underline;
 }
 .epub-preview-original {
   color: var(--text-muted);

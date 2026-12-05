@@ -107,7 +107,7 @@ Install from the [App Store listing](https://apps.apple.com/tw/app/shinkansen-we
 - **Auto-translate sites**: add domains to the "Auto-translate sites" list in settings; pages on those sites translate on load (toast shows the `[Auto-translate]` prefix)
 - **Custom glossary**: add term mappings in the "Glossary" tab; translations are forced to use your preferred renderings
 - **Glossary consistency**: enable it from the toolbar icon menu or settings page; long-form translations build a glossary first to keep proper nouns consistent
-- **Edit translations**: after translating, click "Edit translation" in the toolbar icon menu to directly edit the translated text on the page. While editing, a floating toolbar at the bottom of the page lets you undo changes paragraph by paragraph or finish editing
+- **Edit translations**: after translating, click "Edit translation" in the toolbar icon menu to directly edit the translated text on the page. While editing, a floating toolbar appears at the bottom of the page: "Find & replace" replaces a word one match at a time or all at once, and when you swap an English word for a Chinese one it also removes the now-unneeded spaces around it; "Undo" steps back through your changes (replacements included); "Done" finishes editing
 
 ## Translation shortcuts and presets
 
@@ -168,7 +168,7 @@ Document translation works in desktop browsers, on iPhone and iPad, and in the i
 - **Book-wide glossary**: before translating, the whole book is scanned to extract a glossary of names / places / terms (including nicknames, short forms, and standalone-surname variants); review and edit it, then it stays frozen for the entire book so translated names remain consistent across chapters. A plain translated name is output as-is (any "(original)" the model adds on its own is stripped) — to show the original alongside, write the target as "translation (original)" and tick "annotate once". Export / import as JSON, or import an externally curated CSV (two columns: source,translation; header rows and quoted fields are tolerated) — reuse a previous book's glossary for sequels
 - **Per-chapter translation**: after parsing, a chapter list shows word counts and estimated cost per chapter; translate a chapter or two to check quality before continuing — finished chapters hit the cache and are never billed again
 - **Post-translation consistency scan**: after each round, drift ("same source term, multiple translations") is detected automatically; unify with one click and feed the fix back into the glossary
-- **Preview and editing**: per-chapter and whole-book preview, click-to-edit paragraphs, search & replace, original-text comparison view
+- **Preview and editing**: per-chapter and whole-book preview, click-to-edit paragraphs, search & replace (one match at a time or all at once, with undo), original-text comparison view
 - **Automatic session saving**: translation progress, glossary, and accumulated cost are saved locally as a bundle; closing and reopening the page restores everything, and sessions can be exported to a file and imported on another computer
 - **Translated book download**: the translation is written back into the original book structure (CSS / images / fonts and untranslated chapters preserved as-is), in monolingual or bilingual format; 100 MB limit, DRM-protected books are rejected
 
@@ -356,7 +356,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.7.14 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.7.15 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

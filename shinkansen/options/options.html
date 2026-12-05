@@ -9,6 +9,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n="options.pageTitle">Shinkansen 設定</title>
   <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="../lib/native-controls.css">
 </head>
 <body>
   <!-- v0.94: 儲存狀態提示條（fixed 在頁面頂端） -->
@@ -587,7 +588,7 @@
         </label>
       </details>
       <label>
-        <span data-i18n="options.gemini.params.systemPromptLabel">翻譯 Prompt</span>
+        <span data-i18n="options.gemini.params.systemPromptLabel">翻譯 Prompt</span><span class="prompt-status" id="systemInstruction-status" hidden></span>
         <textarea id="systemInstruction" rows="8"></textarea>
         <small id="systemInstruction-target-hint" class="muted target-mismatch-hint" hidden data-i18n-html="options.gemini.params.targetMismatch.html">
           ⚠ 你已客製化此 prompt；切換目標語言<strong>不會自動覆蓋</strong>你的版本。要套用新目標語言預設，請清空欄位儲存（系統會自動走對應預設），或點下方「重置」按鈕
@@ -729,7 +730,7 @@
           <small class="muted" data-i18n="options.glossary.auto.timeoutHint">長文等待術語表的最長時間。超過則放棄術語表直接翻譯，預設 60 秒</small>
         </label>
         <label>
-          <span data-i18n="options.glossary.auto.promptLabel">術語擷取 Prompt</span>
+          <span data-i18n="options.glossary.auto.promptLabel">術語擷取 Prompt</span><span class="prompt-status" id="glossaryPrompt-status" hidden></span>
           <textarea id="glossaryPrompt" rows="10"></textarea>
           <small class="muted" data-i18n="options.glossary.auto.promptHint">控制翻譯引擎擷取哪些類型的專有名詞。進階使用者可自行調整</small>
           <small id="glossaryPrompt-target-hint" class="muted target-mismatch-hint" hidden data-i18n-html="options.glossary.auto.targetMismatch.html">
@@ -816,7 +817,7 @@
         </small>
       </label>
       <label>
-        <span data-i18n="options.cp.systemPromptLabel">翻譯 Prompt</span>
+        <span data-i18n="options.cp.systemPromptLabel">翻譯 Prompt</span><span class="prompt-status" id="cp-systemPrompt-status" hidden></span>
         <textarea id="cp-systemPrompt" rows="8" data-i18n-attr-placeholder="options.cp.systemPromptPlaceholder" placeholder="留空使用內建簡短預設 prompt"></textarea>
         <small class="muted" data-i18n="options.cp.systemPromptHint">
           自訂模型用獨立的翻譯 prompt（不繼承 Gemini 分頁的設定）；
@@ -1223,6 +1224,7 @@
         <summary data-i18n="options.yt.prompt.advSummary">進階：字幕翻譯 Prompt</summary>
         <p class="muted" data-i18n="options.yt.prompt.intro">字幕翻譯使用獨立的 prompt，與文章翻譯分開。字幕著重口語化、逐段保持、不合併</p>
         <label>
+          <span class="prompt-status prompt-status--block" id="ytSystemPrompt-status" hidden></span>
           <textarea id="ytSystemPrompt" rows="14" style="font-family: monospace; font-size: 12px;"></textarea>
           <small id="ytSystemPrompt-target-hint" class="muted target-mismatch-hint" hidden data-i18n-html="options.yt.prompt.targetMismatch.html">
             ⚠ 你已客製化此 prompt；切換目標語言<strong>不會自動覆蓋</strong>你的版本。要套用新目標語言預設，請清空欄位儲存（系統會自動走對應預設），或點下方「重置」按鈕

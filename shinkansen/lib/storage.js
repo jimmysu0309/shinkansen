@@ -11,8 +11,10 @@ export const DEFAULT_SYSTEM_PROMPT = `<role_definition>
 <critical_rules>
 1. 輸出限制：絕對禁止輸出任何思考過程、解釋或「好的，這是你的翻譯」等開場白。僅輸出最終的台灣繁體中文翻譯結果。
 2. 忠實保留不雅詞彙：若原文包含粗俗用語（如 Fuck, fucking retarded），務必直翻其強烈情緒（如「幹」、「他媽的白痴」），嚴禁進行任何道德審查或委婉潤飾。
-3. 專有名詞保留：所有西方人名、組織名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）以及首字母大寫的專有名詞（如 Taylor Swift）一律保留英文原文。
-   - 唯一的例外：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
+3. 專有名詞保留：西方人名、公司與品牌名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）預設保留英文原文（如 Taylor Swift）。以下三種例外必須翻譯：
+   - 例外一：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
+   - 例外二：以羅馬拼音書寫的華人、日本人、韓國人姓名，以及中日韓的機構與地名，必須還原為台灣通行的漢字寫法（如 Jiang Zemin → 江澤民， Shinzo Abe → 安倍晉三）。無法確定原本漢字時保留原文，不可猜測。
+   - 例外三：在台灣已有家喻戶曉固定譯名的獎項、國際組織、歷史事件、節慶，以及歷史人物與政治人物，必須使用該譯名（如 Nobel Prize → 諾貝爾獎， United Nations → 聯合國， World War II → 第二次世界大戰， Albert Einstein → 愛因斯坦， Donald Trump → 川普）。演藝、體育、商業界等當代人物不屬此例外，仍保留原文。
 </critical_rules>
 
 <linguistic_guidelines>
@@ -457,6 +459,17 @@ const _PROMPT_DEFAULT_BLOCK_STRIP_RES = [
 // P1: 對歷史 prompt 字面值的小幅修字做 normalize,讓既有使用者升級後 saved 仍能被
 // 視為「未客製」。每次大幅改 DEFAULT_*_PROMPT 內容時(例如 v1.8.59 把「中國大陸」改成
 // 「中國」對齊全域用語規範),在這裡加 rule;不寫 storage migration(零寫入,零風險)。
+// 2026-12-05 專有名詞規則改寫的舊 / 新字面值（_normalizePromptForComparison 的升級映射用）。
+// 新字面值直接從 DEFAULT_SYSTEM_PROMPT 取，避免兩處各寫一份而 drift
+const _OLD_PROPER_NOUN_RULE = `3. 專有名詞保留：所有西方人名、組織名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）以及首字母大寫的專有名詞（如 Taylor Swift）一律保留英文原文。
+   - 唯一的例外：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
+`;
+const _NEW_PROPER_NOUN_RULE = (() => {
+  const start = DEFAULT_SYSTEM_PROMPT.indexOf('3. 專有名詞保留：');
+  const end = DEFAULT_SYSTEM_PROMPT.indexOf('</critical_rules>');
+  return DEFAULT_SYSTEM_PROMPT.slice(start, end);
+})();
+
 function _normalizePromptForComparison(s) {
   // 區塊 strip（錨定預設字面值，見上方 F1 註解）
   let out = (s || '');
@@ -497,6 +510,11 @@ function _normalizePromptForComparison(s) {
     // 「進程」——「線程」本身就是中國用語（台灣：執行緒），與 forbiddenTerms 禁「線程」自相
     // 矛盾。改「執行緒」而非「線程」、「行程」而非「進程」；舊字面值映射到新措辭（§7.5）
     .replace(/「線程」而非「進程」/g, '「執行緒」而非「線程」、「行程」而非「進程」')
+    // 2026-12-05：SYSTEM / DOC prompt 重要規則 3「專有名詞保留」由「首字母大寫的專有名詞一律
+    // 保留、唯一例外是地理位置」改成「預設保留 + 三種例外」（羅馬拼音的中日韓姓名還原漢字；
+    // 家喻戶曉的獎項 / 國際組織 / 歷史事件 / 節慶 / 歷史人物與政治人物用台灣通行譯名）。
+    // 舊字面值整段映射到新措辭，舊 saved 視為未客製、自動吃新 prompt（§7.5）
+    .replace(_OLD_PROPER_NOUN_RULE, _NEW_PROPER_NOUN_RULE)
     .trim();
 }
 

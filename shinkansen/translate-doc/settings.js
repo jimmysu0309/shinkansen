@@ -15,9 +15,13 @@
 // 換綠條「已自動儲存」3 秒後消失。
 
 import { browser } from '../lib/compat.js';
-import { getSettings, DEFAULT_SETTINGS, DEFAULT_DOC_SYSTEM_PROMPT } from '../lib/storage.js';
+import { getSettings, DEFAULT_SETTINGS, DEFAULT_DOC_SYSTEM_PROMPT, getEffectiveDocSystemPrompt, isPromptUnchangedFromAnyTargetDefault } from '../lib/storage.js';
 import * as cache from '../lib/cache.js';
 import { temperatureSupport } from '../lib/model-pricing.js';
+import { IS_IOS_BUILD } from '../lib/distribution.js';
+
+// iOS build：lib/native-controls.css 依 body.runtime-ios 自繪核取方塊 / 單選鈕 / 滑桿
+if (IS_IOS_BUILD) document.body.classList.add('runtime-ios');
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,11 +31,29 @@ const t = (key, params, fallback) => {
   return fallback != null ? fallback : key;
 };
 
+let _targetLang = 'zh-TW';
+
+// Prompt 欄位上方的「預設 / 已自訂」標示（樣式與判定比照設定頁，options.css .prompt-status）
+function updatePromptStatusBadge() {
+  const badge = $('td-systemPrompt-status');
+  if (!badge) return;
+  const isDefault = isPromptUnchangedFromAnyTargetDefault($('td-systemPrompt').value || '', getEffectiveDocSystemPrompt);
+  const key = isDefault ? 'options.prompt.status.default' : 'options.prompt.status.custom';
+  badge.dataset.i18n = key;
+  badge.textContent = t(key);
+  badge.classList.toggle('is-custom', !isDefault);
+  badge.hidden = false;
+}
+
 async function load() {
   await initI18n();
   const s = await getSettings();
   const td = s.translateDoc || DEFAULT_SETTINGS.translateDoc;
-  $('td-systemPrompt').value = td.systemPrompt || DEFAULT_DOC_SYSTEM_PROMPT;
+  // 顯示 runtime 實際會用的 prompt：存著舊版預設字面值的視為未客製，直接顯示目前的預設
+  //（與翻譯時 getEffectiveDocSystemPrompt 的判定同源），不把舊字面值原樣倒回欄位
+  _targetLang = s.targetLanguage || 'zh-TW';
+  $('td-systemPrompt').value = getEffectiveDocSystemPrompt(_targetLang, td.systemPrompt || '');
+  updatePromptStatusBadge();
   // applyFixedGlossary 預設 true(舊使用者 saved 沒 key 時走 default)
   $('td-applyFixedGlossary').checked = td.applyFixedGlossary !== false;
   $('td-temperature').value = (typeof td.temperature === 'number' && Number.isFinite(td.temperature))
@@ -166,8 +188,11 @@ function markDirty() {
 document.querySelector('.container').addEventListener('input', markDirty);
 document.querySelector('.container').addEventListener('change', markDirty);
 
+$('td-systemPrompt').addEventListener('input', updatePromptStatusBadge);
+
 $('td-reset-prompt').addEventListener('click', () => {
-  $('td-systemPrompt').value = DEFAULT_DOC_SYSTEM_PROMPT;
+  $('td-systemPrompt').value = getEffectiveDocSystemPrompt(_targetLang, '');
+  updatePromptStatusBadge();
   markDirty();
 });
 

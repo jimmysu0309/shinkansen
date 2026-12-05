@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "2.7.14",
+  "version": "2.7.15",
   "description": "__MSG_extDescription__",
   "default_locale": "zh_TW",
   "browser_specific_settings": {
@@ -75,6 +75,7 @@
         "lib/format-currency.js",
         "lib/domain-utils.js",
         "lib/edit-link-repair.js",
+        "lib/edit-find-replace.js",
         "lib/readability.js",
         "content-toast.js",
         "content-detect.js",

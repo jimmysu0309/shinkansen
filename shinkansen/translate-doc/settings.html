@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <title data-i18n="doc.settingsPage.title">文件翻譯設定 — Shinkansen</title>
   <link rel="stylesheet" href="../options/options.css">
+  <link rel="stylesheet" href="../lib/native-controls.css">
   <style>
     /* settings 頁簡單版面；options.css 既有 .container/section/label 樣式直接沿用 */
     .container { max-width: 880px; }
@@ -35,6 +36,7 @@
       <h2 data-i18n="doc.settingsPage.section.prompt.title">翻譯指令</h2>
       <p class="muted" data-i18n-html="doc.settingsPage.section.prompt.hint.html">這是給 AI 的翻譯指令（system prompt）。可以自訂翻譯風格、用語偏好、強調規則 — 例如「請以新聞稿口吻翻譯」「保留所有英文公司名」。<strong>只影響文件翻譯，不會動到網頁翻譯</strong>。一般使用者不用改</p>
       <label>
+        <span class="prompt-status prompt-status--block" id="td-systemPrompt-status" hidden></span>
         <textarea id="td-systemPrompt" rows="14" style="font-family: monospace; font-size: 12px;"></textarea>
       </label>
       <button type="button" id="td-reset-prompt" class="secondary" data-i18n="doc.settingsPage.btn.resetPrompt">重置為預設值</button>

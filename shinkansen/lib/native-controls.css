@@ -1,0 +1,73 @@
+/* native-controls.css — iOS build 的核取方塊 / 單選鈕 / 滑桿自繪樣式
+ *
+ * 為什麼自繪：iOS build（含跑在 Mac 上的 iOS 版）在系統深色模式下，Safari 會用深色
+ * 外觀畫這三種原生控制項（未勾選的核取方塊是一顆黑框），頁面宣告 color-scheme: light、
+ * 個別指定 background-color / accent-color 都無效（2026-12-05 實機逐項試過）。
+ * 本頁配色是寫死的淺色，只能關掉原生外觀自己畫。
+ *
+ * 範圍：只在 body.runtime-ios（IS_IOS_BUILD）生效。Chrome / Firefox / macOS 原生
+ * Safari 的原生控制項本來就照 color-scheme: light 畫，不動。
+ * 載入頁：popup/popup.html、options/options.html、translate-doc/index.html、
+ * translate-doc/settings.html（四頁的 JS 各自依 IS_IOS_BUILD 加 body.runtime-ios）。
+ * 新增含這三種控制項的擴充功能頁時要一起載入。
+ */
+
+body.runtime-ios input[type="checkbox"],
+body.runtime-ios input[type="radio"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid #b0b0b5;
+  background: #fff center / 12px 12px no-repeat;
+  vertical-align: -3px;
+}
+body.runtime-ios input[type="checkbox"] { border-radius: 4px; }
+body.runtime-ios input[type="radio"] { border-radius: 50%; }
+
+body.runtime-ios input[type="checkbox"]:checked {
+  border-color: #0071e3;
+  background-color: #0071e3;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+/* 單選鈕選取：藍色粗框 + 白色圓心 */
+body.runtime-ios input[type="radio"]:checked {
+  border: 5px solid #0071e3;
+}
+
+body.runtime-ios input[type="checkbox"]:disabled,
+body.runtime-ios input[type="radio"]:disabled,
+body.runtime-ios input[type="range"]:disabled { opacity: 0.5; }
+
+body.runtime-ios input[type="checkbox"]:focus-visible,
+body.runtime-ios input[type="radio"]:focus-visible,
+body.runtime-ios input[type="range"]:focus-visible {
+  outline: 2px solid rgba(0, 113, 227, 0.5);
+  outline-offset: 2px;
+}
+
+/* 滑桿：淺灰軌道 + 白色圓鈕 */
+body.runtime-ios input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 20px;
+  background: transparent;
+}
+body.runtime-ios input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #d2d2d7;
+}
+body.runtime-ios input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border: 1px solid #b0b0b5;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}

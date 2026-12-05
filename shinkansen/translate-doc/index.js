@@ -49,6 +49,10 @@ import {
 } from './docx-engine.js';
 import { getSettings } from '../lib/storage.js';
 import { isPhoneDevice, isTouchScreenDevice } from '../lib/platform.js';
+import { IS_IOS_BUILD } from '../lib/distribution.js';
+
+// iOS build：lib/native-controls.css 依 body.runtime-ios 自繪核取方塊 / 單選鈕 / 滑桿
+if (IS_IOS_BUILD) document.body.classList.add('runtime-ios');
 
 // 手機（iPhone）版面（SPEC-PRIVATE §26.15）：雙欄閱讀器與編輯頁只能橫向使用。
 //   - body.runtime-phone：index.css 依此在直向時蓋「請轉成橫向」提示、編輯頁 / 術語表頁改由整頁捲動
@@ -1521,6 +1525,7 @@ function openEditor() {
   if (!currentDoc) return;
   const list = $('edit-list');
   list.innerHTML = '';
+  resetFindUndo(); // textarea 全部重建，舊的復原快照指向已不存在的元素
   for (const page of currentDoc.pages) {
     const header = document.createElement('div');
     header.className = 'edit-page-header';
@@ -1710,23 +1715,53 @@ function bindEditUI() {
 
 // ---------- Find & Replace（編輯頁，v1.8.49）----------
 //
-// 範圍:只搜「譯文 textarea」,不搜原文。case sensitive,不躲 markdown 標記
-// (user 搜 `bold` 會在 `**bold**` 內命中——MVP 取捨,help bar 文檔有提)。
-// matches 算法:每次 input 變化或值改變後 recompute,線性掃所有 textarea.value
-// 用 indexOf 收集 [{ textarea, start, end }]。currentIndex 在 matches 內走。
+// 範圍：只搜「譯文 textarea」，不搜原文。不分大小寫，不躲 markdown 標記
+// （user 搜 `bold` 會在 `**bold**` 內命中——MVP 取捨，help bar 文檔有提）。
+// 比對與取代規則走 lib/edit-find-replace.js（與網頁編輯模式、EPUB 預覽同一份）：
+// 取代時一併修正中英空格——英文換成中文後移除單字前後的空格、中文換成英文時補空格。
+// matches：每次 input 變化或值改變後 recompute，線性掃所有 textarea.value
+// 收集 [{ textarea, start, end }]。currentIndex 在 matches 內走。
 //
-// 替換策略:replaceCurrent 取代當前 match 後重算 matches、停留在「同 index」
-// (等同自動跳到下一個未取代的 match);replaceAll 一次掃完所有 textarea,
+// 替換策略：replaceCurrent 取代當前 match 後重算 matches、停在被取代位置之後的
+// 第一筆（新字本身含搜尋詞時不會回頭再命中）；replaceAll 一次掃完所有 textarea，
 // counter 暫時顯示「已取代 N 處」2 秒後恢復。
+//
+// 復原：每次取代（個別 / 全部）改動前的 textarea 值進 findUndoStack，「復原」按鈕
+// 逐步還原（全部取代整批算一步）。只管搜尋取代造成的改動——直接在 textarea 打字的
+// 復原是瀏覽器原生的 ⌘Z / Ctrl+Z。
 
+const findReplaceLib = window.__SKEditFindReplace;
 let findMatches = [];     // [{ textarea, start, end }]
 let findCurrentIndex = -1;
+let findUndoStack = [];   // [[{ textarea, value }]]（每筆 = 一次取代改動前的值）
 
 function getEditTextareas() {
   return Array.from($('edit-list').querySelectorAll('.edit-translation'));
 }
 
-function recomputeFindMatches({ keepIndex = false } = {}) {
+function updateFindUndoBtn() {
+  $('edit-find-undo-btn').disabled = findUndoStack.length === 0;
+}
+
+function resetFindUndo() {
+  findUndoStack = [];
+  updateFindUndoBtn();
+}
+
+function undoFindReplace() {
+  const entry = findUndoStack.pop();
+  if (entry) {
+    for (const { textarea, value } of entry) {
+      if (textarea.isConnected) textarea.value = value;
+    }
+  }
+  updateFindUndoBtn();
+  if (!$('edit-find-bar').hidden) recomputeFindMatches({ keepIndex: true });
+}
+
+// anchor = { textarea, pos }：當前命中落在該位置起的第一筆（取代後自動跳下一筆，
+// 後面沒有就繞回第一筆）
+function recomputeFindMatches({ keepIndex = false, anchor = null } = {}) {
   const findStr = $('edit-find-input').value;
   const oldIdx = findCurrentIndex;
   findMatches = [];
@@ -1736,16 +1771,21 @@ function recomputeFindMatches({ keepIndex = false } = {}) {
     updateFindCounter();
     return;
   }
-  for (const ta of getEditTextareas()) {
-    const v = ta.value;
-    let i = 0;
-    while ((i = v.indexOf(findStr, i)) !== -1) {
-      findMatches.push({ textarea: ta, start: i, end: i + findStr.length });
-      i += findStr.length;
+  const textareas = getEditTextareas();
+  for (const ta of textareas) {
+    for (const m of findReplaceLib.findAll(ta.value, findStr)) {
+      findMatches.push({ textarea: ta, start: m.start, end: m.end });
     }
   }
   if (findMatches.length === 0) {
     findCurrentIndex = -1;
+  } else if (anchor) {
+    const anchorOrder = textareas.indexOf(anchor.textarea);
+    const idx = findMatches.findIndex((m) => {
+      const order = textareas.indexOf(m.textarea);
+      return order > anchorOrder || (order === anchorOrder && m.start >= anchor.pos);
+    });
+    findCurrentIndex = idx === -1 ? 0 : idx;
   } else if (keepIndex && oldIdx >= 0) {
     findCurrentIndex = Math.min(oldIdx, findMatches.length - 1);
   } else {
@@ -1847,9 +1887,15 @@ function replaceCurrent() {
   if (!m) return;
   const replaceStr = $('edit-replace-input').value;
   const v = m.textarea.value;
-  m.textarea.value = v.slice(0, m.start) + replaceStr + v.slice(m.end);
-  // 取代後重算,停在同 index → 自然跳到下一個未取代的 match
-  recomputeFindMatches({ keepIndex: true });
+  const plan = findReplaceLib.planReplace(v, m.start, m.end, replaceStr);
+  const next = v.slice(0, plan.start) + plan.text + v.slice(plan.end);
+  if (next !== v) {
+    findUndoStack.push([{ textarea: m.textarea, value: v }]);
+    updateFindUndoBtn();
+    m.textarea.value = next;
+  }
+  // 取代後重算，停在被取代位置之後的第一筆
+  recomputeFindMatches({ anchor: { textarea: m.textarea, pos: plan.start + plan.text.length } });
 }
 
 function replaceAll() {
@@ -1857,19 +1903,19 @@ function replaceAll() {
   const replaceStr = $('edit-replace-input').value;
   if (!findStr) return;
   let total = 0;
+  const undoItems = [];
   for (const ta of getEditTextareas()) {
     const v = ta.value;
-    if (!v.includes(findStr)) continue;
-    let c = 0;
-    let i = 0;
-    while ((i = v.indexOf(findStr, i)) !== -1) {
-      c++;
-      i += findStr.length;
+    const r = findReplaceLib.replaceAllInText(v, findStr, replaceStr);
+    if (r.count > 0 && r.text !== v) {
+      undoItems.push({ textarea: ta, value: v });
+      ta.value = r.text;
+      total += r.count;
     }
-    if (c > 0) {
-      ta.value = v.split(findStr).join(replaceStr);
-      total += c;
-    }
+  }
+  if (undoItems.length > 0) {
+    findUndoStack.push(undoItems);
+    updateFindUndoBtn();
   }
   // counter 暫時顯示取代結果,2 秒後重算
   $('edit-find-count').textContent = t('doc.edit.find.replaceCount', { n: total });
@@ -1919,6 +1965,7 @@ function bindFindReplaceUI() {
   $('edit-find-next-btn').addEventListener('click', () => findStep(1));
   $('edit-replace-btn').addEventListener('click', replaceCurrent);
   $('edit-replace-all-btn').addEventListener('click', replaceAll);
+  $('edit-find-undo-btn').addEventListener('click', undoFindReplace);
   $('edit-find-close-btn').addEventListener('click', closeFindBar);
   // 工具列「搜尋取代」按鈕：觸控裝置沒鍵盤按不了 ⌘F，要有可點的入口
   $('edit-find-toggle-btn').addEventListener('click', () => {
@@ -3405,6 +3452,7 @@ function renderEpubPreview() {
     }
     for (const b of ch.blocks) appendPreviewBlock(content, b, SK, dedupe);
   }
+  resetEpubSrAfterRender();
 }
 
 // 預覽編輯貼上一律降為純文字（2026-07-12 Jimmy 回報：從原文對照 copy 貼進
@@ -3559,35 +3607,145 @@ function bindEpubPreviewUI() {
     renderEpubPreview();
     restorePreviewScrollAnchor(anchor);
   });
-  // 搜尋取代（2026-07-10）：只動已翻段落譯文的文字節點，inline 標記保留；
-  // 跨標記邊界的字串搜不到（已知取捨）。改動走 editedHtml（= 手動編輯語意），
-  // 下載 / session 存檔都吃得到
-  $('epub-sr-apply').addEventListener('click', () => {
-    const find = $('epub-sr-find').value;
-    const replace = $('epub-sr-replace').value;
-    if (!find) return;
-    let blocks = 0;
-    let hits = 0;
-    for (const el of $('epub-preview-content').querySelectorAll('.epub-preview-block[data-state="done"]')) {
-      const b = el.__skBlock;
-      if (!b) continue;
-      let changed = false;
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node;
-      while ((node = walker.nextNode())) {
-        if (!node.nodeValue || !node.nodeValue.includes(find)) continue;
-        hits += node.nodeValue.split(find).length - 1;
-        node.nodeValue = node.nodeValue.split(find).join(replace);
-        changed = true;
-      }
-      if (changed) {
-        blocks++;
-        commitEditedBlock(b, el);
-        el.classList.add('is-edited');
-      }
+  bindEpubSearchReplaceUI();
+}
+
+// ---------- 預覽搜尋取代 ----------
+//
+// 範圍 = 預覽內已翻段落的譯文（原文對照區不搜）。比對 / 命中導覽與標示 / 取代規則走
+// lib/edit-find-replace.js（與網頁編輯模式同一份）：不分大小寫；只改文字節點、inline
+// 標記保留；詞或前後空格被 inline 標記切到不同文字節點也找得到；取代時修正中英空格
+//（英文換成中文後移除單字前後的空格、中文換成英文時補空格）。
+// 改動走 editedHtml（= 手動編輯語意），下載 / session 存檔都吃得到。
+// 復原：每次取代（個別 / 全部）進 epubSrUndoStack，「復原」逐步還原段落 DOM 與 block 的
+// editedHtml / translation（全部取代整批算一步）。只管搜尋取代造成的改動；預覽重繪
+//（切章節 / 切原文對照）後段落元素全換，stack 清空
+const epubFinder = window.__SKEditFindReplace.createDomFinder({
+  getRoots: () => Array.from(
+    $('epub-preview-content').querySelectorAll('.epub-preview-block[data-state="done"]'),
+  ),
+  highlightNames: { all: 'shinkansen-find', current: 'shinkansen-find-current' },
+});
+// [[{ el, block, html, prevEditedHtml, prevTranslation, wasEdited }]]
+let epubSrUndoStack = [];
+let epubSrRecomputeTimer = null;
+
+function updateEpubSrUi() {
+  const total = epubFinder.total();
+  $('epub-sr-count').textContent = `${epubFinder.currentIndex() + 1} / ${total}`;
+  const empty = total === 0;
+  $('epub-sr-prev').disabled = empty;
+  $('epub-sr-next').disabled = empty;
+  $('epub-sr-replace-one').disabled = empty;
+  $('epub-sr-undo').disabled = epubSrUndoStack.length === 0;
+}
+
+// 當前命中捲進可視範圍（扣掉凍結在頁面頂端的工具列）
+function revealEpubSrCurrent() {
+  const sticky = document.querySelector('#stage-epub-preview .epub-preview-sticky');
+  epubFinder.reveal({ top: sticky ? Math.max(0, sticky.getBoundingClientRect().bottom) : 0 });
+}
+
+function recomputeEpubSr(opts = {}) {
+  clearTimeout(epubSrRecomputeTimer);
+  epubSrRecomputeTimer = null;
+  epubFinder.recompute($('epub-sr-find').value, opts);
+  updateEpubSrUi();
+  if (opts.reveal) revealEpubSrCurrent();
+}
+
+// 預覽重繪後呼叫：段落元素全換，舊的命中 Range 與復原快照都失效
+function resetEpubSrAfterRender() {
+  epubSrUndoStack = [];
+  recomputeEpubSr();
+}
+
+function epubSrStep(direction) {
+  epubFinder.step(direction);
+  updateEpubSrUi();
+  revealEpubSrCurrent();
+}
+
+// 把取代改動落到 block（editedHtml 語意），回這一步的復原紀錄
+function commitEpubSrItems(items) {
+  const undo = [];
+  for (const { el, html } of items) {
+    const b = el.__skBlock;
+    if (!b) continue;
+    undo.push({
+      el, block: b, html,
+      prevEditedHtml: b.editedHtml ?? null,
+      prevTranslation: b.translation,
+      wasEdited: el.classList.contains('is-edited'),
+    });
+    commitEditedBlock(b, el);
+    el.classList.add('is-edited');
+  }
+  if (undo.length > 0) {
+    epubSrUndoStack.push(undo);
+    scheduleEpubSessionSave();
+  }
+  return undo.length;
+}
+
+function epubSrReplaceCurrent() {
+  const r = epubFinder.replaceCurrent($('epub-sr-find').value, $('epub-sr-replace').value);
+  if (!r) return;
+  if (r.changed) commitEpubSrItems([{ el: r.root, html: r.html }]);
+  $('epub-sr-status').textContent = '';
+  recomputeEpubSr({ anchor: r.anchor, reveal: true });
+}
+
+function epubSrReplaceAll() {
+  const find = $('epub-sr-find').value;
+  if (!find) return;
+  // 命中清單以按下當下的 DOM 為準（段落可能剛被直接編輯過）
+  recomputeEpubSr();
+  const r = epubFinder.replaceAll(find, $('epub-sr-replace').value);
+  const blocks = commitEpubSrItems(r.items);
+  recomputeEpubSr();
+  $('epub-sr-status').textContent = t('doc.epub.sr.result', { hits: r.count, blocks });
+}
+
+function epubSrUndo() {
+  const entry = epubSrUndoStack.pop();
+  if (!entry) return;
+  for (const u of entry) {
+    u.block.editedHtml = u.prevEditedHtml;
+    u.block.translation = u.prevTranslation;
+    if (u.el.isConnected) {
+      u.el.innerHTML = u.html;
+      u.el.classList.toggle('is-edited', u.wasEdited);
     }
-    if (blocks > 0) scheduleEpubSessionSave();
-    $('epub-sr-status').textContent = t('doc.epub.sr.result', { hits, blocks });
+  }
+  previewLinkRepair.reset();
+  scheduleEpubSessionSave();
+  $('epub-sr-status').textContent = '';
+  recomputeEpubSr();
+}
+
+function bindEpubSearchReplaceUI() {
+  $('epub-sr-find').addEventListener('input', () => recomputeEpubSr({ fromViewport: true, reveal: true }));
+  const onKeyDown = (e) => {
+    // 輸入法組字中的 Enter 是給輸入法用的，不當成指令
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.target === $('epub-sr-replace')) epubSrReplaceCurrent();
+    else epubSrStep(e.shiftKey ? -1 : 1);
+  };
+  $('epub-sr-find').addEventListener('keydown', onKeyDown);
+  $('epub-sr-replace').addEventListener('keydown', onKeyDown);
+  $('epub-sr-prev').addEventListener('click', () => epubSrStep(-1));
+  $('epub-sr-next').addEventListener('click', () => epubSrStep(1));
+  $('epub-sr-replace-one').addEventListener('click', epubSrReplaceCurrent);
+  $('epub-sr-apply').addEventListener('click', epubSrReplaceAll);
+  $('epub-sr-undo').addEventListener('click', epubSrUndo);
+  // 使用者直接在段落裡打字 → 文字變了，命中稍後重算（不捲動畫面）
+  $('epub-preview-content').addEventListener('input', () => {
+    if (!$('epub-sr-find').value) return;
+    clearTimeout(epubSrRecomputeTimer);
+    epubSrRecomputeTimer = setTimeout(() => recomputeEpubSr(), 150);
   });
 }
 

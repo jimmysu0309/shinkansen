@@ -147,6 +147,30 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
 }
 .target-mismatch-hint[hidden] { display: none; }
 
+/* Prompt 欄位的「預設 / 已自訂」標示：讓使用者一眼看出這份 prompt 有沒有改過
+   （改過的不會自動跟著新版預設更新）。已自訂用色 + 框線 + 字重三重區分，不只靠顏色 */
+.prompt-status {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #f0f0f2;
+  color: #6e6e73;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+.prompt-status.is-custom {
+  border-color: #f0c27a;
+  background: #fff4e5;
+  color: #855900;
+  font-weight: 600;
+}
+.prompt-status--block { margin-left: 0; }
+.prompt-status[hidden] { display: none; }
+
 /* 自行輸入模型 ID（v0.64） */
 /* v1.6.15: .custom-model-row 隨全域 model dropdown 一起移除（自行輸入欄位失效） */
 
