@@ -524,10 +524,15 @@
     // 位置，memo 只快取 yes 元素（含）以下的節點——yes 以上的祖先對「不在 yes 內
     // 的其他後代」結論不同，不能拿這條路徑的結果去快取
     let yesIdx = -1;
+    // 走過「code 容器但 el 字型已覆寫回比例字型」的祖先後(見下方 isCodeContainer 分支),
+    // 該祖先(含)以上的結論同樣只對本路徑成立:它的其他 monospace 後代仍是 code。
+    // 處理方式比照 yesIdx——之後不讀 memo、該祖先(含)以上不寫 memo
+    let proseInCodeIdx = -1;
+    let elMonospace = null;   // el 自身渲染字型是否等寬(lazy,只在碰到 code 容器祖先時才算)
     while (cur && cur !== document.body && cur !== stopAt) {
       // 走過 translate="yes" 之後不讀 memo:祖先的快取值可能來自「沒有 yes 的其他後代」
       // 走到 translate="no" 容器的結論,對本路徑不成立
-      if (memo && yesIdx < 0 && memo.has(cur)) {
+      if (memo && yesIdx < 0 && proseInCodeIdx < 0 && memo.has(cur)) {
         result = memo.get(cur);
         break;
       }
@@ -578,7 +583,21 @@
       // 結構性 code 容器排除（monospace + white-space:pre 系)。詳見 isCodeContainer
       // 註解。放在 SEMANTIC / SHINKANSEN 之後是因為較貴（getComputedStyle)，先讓
       // 便宜的 tag-based 比對短路。
-      if (isCodeContainer(cur)) { result = true; break; }
+      // 例外:祖先是 code 容器,但 el 自身的渲染字型已被覆寫回比例字型 → 那段文字是
+      // 散文不是程式碼,不排除。典型結構是留言內文用 <pre> 當外層(只為了保留換行):
+      //   <pre> > DIV(繼承 UA monospace + pre-wrap)> DIV(字型覆寫)> DIV 文字
+      // <pre> 自身有專屬規則不走這裡,但夾在中間、仍繼承 monospace 的 wrapper DIV 會命中
+      // isCodeContainer,把底下整段留言排除掉。真正的程式碼不會把字型改回比例字型,
+      // 所以用「el 自身是否仍為等寬」區分(font-family 會繼承,el 的 computed 值已反映
+      // 沿途所有覆寫)。cur === el 時 el 自己就是 code 容器,照舊排除。
+      if (isCodeContainer(cur)) {
+        if (cur !== el && elMonospace === null) {
+          const _elCs = SK.getCS(el);
+          elMonospace = !_elCs || _MONOSPACE_FONT_RE.test(_elCs.fontFamily || '');
+        }
+        if (cur === el || elMonospace) { result = true; break; }
+        if (proseInCodeIdx < 0) proseInCodeIdx = visited.length - 1;
+      }
       const role = cur.getAttribute && cur.getAttribute('role');
       if (role && SK.EXCLUDE_ROLES.has(role)) { result = true; break; }
       // banner 只在「HEADER tag + role 雙訊號」時排除(正規 masthead);單獨
@@ -590,7 +609,8 @@
     }
 
     if (memo) {
-      const cacheUpTo = yesIdx >= 0 ? yesIdx + 1 : visited.length;
+      let cacheUpTo = yesIdx >= 0 ? yesIdx + 1 : visited.length;
+      if (proseInCodeIdx >= 0 && proseInCodeIdx < cacheUpTo) cacheUpTo = proseInCodeIdx;
       for (let i = 0; i < cacheUpTo; i++) memo.set(visited[i], result);
     }
     return result;
