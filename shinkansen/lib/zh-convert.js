@@ -168,8 +168,11 @@ export function convertCjkPunct(text) {
 // 只動 臺 本字:颱（台风→颱風）、檯（柜台→櫃檯）是不同字，不受影響。
 // OpenCC 也把 了解 對成 瞭解，台灣日常書寫慣用「了解」（2026-11-29 Jimmy 指定），
 // 只換「瞭解」整詞——瞭望 / 明瞭 / 一目瞭然 維持不動。
-// 簡體段落原文本就不會出現 臺 / 瞭，故整段替換不會誤傷原文。
-const TW_CHAR_PREFS = [['臺', '台'], ['瞭解', '了解']];
+// OpenCC STPhrases 也把 克制 整組對成 剋制（克制不住→剋制不住、无法克制→無法剋制），
+// 台灣通行寫「克制」（2026-12-09 Jimmy 指定），只換「剋制」整詞——
+// 剋星 / 相剋 / 剋扣 是台灣正確用字，維持不動。
+// 簡體段落原文本就不會出現 臺 / 瞭 / 剋，故整段替換不會誤傷原文。
+const TW_CHAR_PREFS = [['臺', '台'], ['瞭解', '了解'], ['剋制', '克制']];
 
 export function applyTwCharPrefs(text) {
   if (typeof text !== 'string') return text;
