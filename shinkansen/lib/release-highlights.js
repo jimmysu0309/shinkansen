@@ -19,7 +19,7 @@
  *   - **patch 升級** → 完全不用動（patch 不觸發 welcome notice）
  */
 export const RELEASE_HIGHLIGHT_KEYS = [
-  'popup.banner.hl.xVideoSubtitle',
-  'popup.banner.hl.customEndpoints',
-  'popup.banner.hl.pdfLayout',
+  'popup.banner.hl.findReplace',
+  'popup.banner.hl.zhTwProperNouns',
+  'popup.banner.hl.anthropicDirect',
 ];

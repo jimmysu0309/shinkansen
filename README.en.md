@@ -10,11 +10,11 @@ The name *Shinkansen* (新幹線, "bullet train") evokes a fast, smooth, frictio
 
 ## Recent major updates
 
+- **Find & replace in the translation editor** — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.
+- **Custom models connect directly to Anthropic** — set the Base URL to `https://api.anthropic.com/v1` and use a Claude model name as the model ID; the header required for direct browser access is added automatically.
+- **Simplified → Traditional conversion closer to Taiwan usage** — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).
 - **Cheaper re-translation** — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.
-- **Math formulas kept intact** — formulas typeset with MathML, MathJax or KaTeX on web pages (chemical formulas included) are not sent for translation; inline formulas stay in place inside the translated paragraph.
 - **X (Twitter) video subtitles** — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X's native captions; muted autoplay videos in the timeline are skipped and cost nothing.
-- **PDF translation: better layout and stability** — major layout fixes for tables, tables of contents and pages that mix figures with text; files up to 50 MB / 300 pages, with an optional page range.
-- **Hover translation** — hold a modifier key and rest the cursor on a paragraph to translate just that one, in place; pick the modifier and bilingual / monolingual display under "Translation shortcuts" in Settings (off by default).
 - **iOS / iPadOS version** is now on the [App Store](https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298) — Safari extension with multi-finger touch translate and the floating button, ready out of the box. iPad and iPhone (in landscape) can also translate documents.
 
 ## Why Shinkansen
@@ -324,7 +324,7 @@ In addition to Gemini and Google Translate, you can connect one OpenAI-compatibl
 ### Limitations
 
 - Only **one** custom model can be configured
-- Must be genuinely OpenAI-compatible (`POST /chat/completions` + `Bearer` Authorization + standard `messages` structure + `usage.prompt_tokens` / `completion_tokens` fields; or, with the API format set to Responses, `POST /responses` + the `instructions` / `input` structure). Anthropic's and Gemini's **native** APIs cannot be connected directly, but you can route them through OpenRouter
+- Must be genuinely OpenAI-compatible (`POST /chat/completions` + `Bearer` Authorization + standard `messages` structure + `usage.prompt_tokens` / `completion_tokens` fields; or, with the API format set to Responses, `POST /responses` + the `instructions` / `input` structure). Anthropic is the exception — enter `https://api.anthropic.com/v1` to connect directly (see the list above); Gemini's **native** API cannot be connected directly, but you can route it through OpenRouter
 - Pricing must be entered manually; token counts depend on the provider returning a correct `usage` object in responses
 
 ### Firefox: connecting to a local server
@@ -357,7 +357,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.7.18 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.8.0 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

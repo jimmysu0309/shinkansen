@@ -99,6 +99,29 @@
   <h1>商店上架版本更新紀錄</h1>
   <p class="subtitle">給 Chrome Web Store、Firefox Add-ons、Mac App Store 與 App Store（iOS / iPadOS）使用者的更新摘要，只列出對使用者直接有感的功能變更與重要修正。完整的版本歷史（含每一個 patch 與技術細節）請見 GitHub <a href="https://github.com/jimmysu0309/shinkansen/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a></p>
 
+  <h2>v2.8.0 <span class="release-date">2026-12-14 上架</span></h2>
+  <p class="release-meta">相對於上一個商店版本 v2.7.7</p>
+
+  <p class="lead">編輯譯文可以搜尋取代；自訂模型可直連 Anthropic；繁中譯文會把家喻戶曉的人名與名詞翻成中文；簡轉繁更貼近台灣寫法；影片自動字幕不再翻譯 [音樂] 這類聲音敘述</p>
+
+  <ul>
+    <li><strong>編輯譯文搜尋取代</strong>：網頁的編輯譯文模式（浮動工具列新增「搜尋取代」）、文件翻譯的譯文編輯頁、EPUB 與文件預覽都能搜尋後逐一或全部取代，並可復原。英文換成中文時自動移除單字前後的空格，中文換成英文則補上空格；搜尋不分大小寫。網頁編輯模式的「復原」改成一步一步往回，涵蓋打字、貼上與取代</li>
+
+    <li><strong>自訂模型直連 Anthropic</strong>：Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱（例如 <code>claude-haiku-5-5</code>）即可。思考強度選「關閉」照常關閉思考，選低／中／高改用模型預設的思考，不再翻譯失敗</li>
+
+    <li><strong>繁中譯文的專有名詞規則</strong>：預設翻譯 Prompt 仍保留西方人名、公司與品牌、作品原名與縮寫，但地名、以羅馬拼音書寫的華人、日本人、韓國人姓名（Jiang Zemin → 江澤民），以及在台灣家喻戶曉的獎項、國際組織、歷史事件、歷史人物與政治人物（Nobel Prize → 諾貝爾獎）改翻成中文。沒改過 Prompt 的會自動換成新版，自己改過的不受影響；設定頁每個 Prompt 欄位旁新增「預設」或「已自訂」標示</li>
+
+    <li><strong>簡轉繁更貼近台灣寫法</strong>：「台」不再轉成「臺」；中文句子裡的半形括號改成全形、彎引號改成「」；修正約 1K 組詞語交界誤轉（更复杂 → 更複雜、百年历史 → 百年歷史、这只是 → 這只是）；「了解」不再轉成「瞭解」、「克制」不再轉成「剋制」。標示為繁體中文、內容其實是簡體的網頁也會照常轉換</li>
+
+    <li><strong>影片字幕</strong>：YouTube 與 Google Drive 的自動字幕不再把 [音樂]、[Music]、♪ 這類聲音敘述當成台詞翻譯，只剩聲音敘述的句子整句略過、不花費用；人工上傳的字幕不受影響</li>
+
+    <li><strong>網頁翻譯修正</strong>：翻譯後不再露出螢幕報讀器專用的文字，勾選框、腳註回跳與標題旁的錨點維持原樣；首字放大的段落不再殘留原文首字母；部分網站包在 <code>&lt;pre&gt;</code> 裡的留言不再被誤判成程式碼而整段沒翻</li>
+
+    <li><strong>Safari 分割畫面快速鍵</strong>（Mac App Store 版）：全螢幕左右分割兩個視窗時，<code>⌥S</code> / <code>⌥A</code> / <code>⌥D</code> / <code>⌥I</code> 作用在有鍵盤焦點的那一邊，不再作用到另一邊</li>
+
+    <li><strong>深色模式修正</strong>（App Store 版）：系統深色模式下，工具列圖示選單、設定頁與文件翻譯頁的核取方塊、單選鈕、滑桿不再被畫成黑框</li>
+  </ul>
+
   <h2>v2.7.7 <span class="release-date">2026-11-23 上架</span></h2>
   <p class="release-meta">相對於上一個商店版本 v2.7.1</p>
 

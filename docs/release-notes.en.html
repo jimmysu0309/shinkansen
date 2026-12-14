@@ -99,6 +99,29 @@
   <h1>Store Release Notes</h1>
   <p class="subtitle">Update summary for users on Chrome Web Store, Firefox Add-ons, the Mac App Store, and the App Store (iOS / iPadOS). Lists only changes that directly affect end users; bug fixes and refactors are omitted unless user-visible. The full version history (every patch and technical detail) lives in the GitHub <a href="https://github.com/jimmysu0309/shinkansen/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a>.</p>
 
+  <h2>v2.8.0 <span class="release-date">Released 2026-12-14</span></h2>
+  <p class="release-meta">Compared with the previous store version v2.7.7</p>
+
+  <p class="lead">Find &amp; replace in the translation editor; custom models can connect directly to Anthropic; Traditional Chinese translations now render well-known names and terms in Chinese; Simplified → Traditional conversion closer to Taiwan usage; auto captions no longer translate sound descriptions such as [Music].</p>
+
+  <ul>
+    <li><strong>Find &amp; replace while editing translations</strong>: on-page translation editing (the floating toolbar adds "Find &amp; replace"), the document translation editor, and EPUB / document preview can all replace matches one at a time or all at once, with undo. Swapping an English word for a Chinese one removes the spaces around it, and the other way round adds them; search is case-insensitive. "Undo" in on-page editing now steps back one change at a time, covering typing, pasting and replacements.</li>
+
+    <li><strong>Custom models connect directly to Anthropic</strong>: set the Base URL to <code>https://api.anthropic.com/v1</code> and use a Claude model name as the model ID (e.g. <code>claude-haiku-5-5</code>). Thinking level "Off" still turns thinking off, while Low / Medium / High now use the model's default thinking instead of failing.</li>
+
+    <li><strong>Proper nouns in Traditional Chinese translations</strong>: the default prompt still keeps Western personal names, companies and brands, original titles and abbreviations, but now translates place names, romanized Chinese, Japanese and Korean names (Jiang Zemin → 江澤民), and awards, international organizations, historical events, historical figures and politicians with well-established names in Taiwan (Nobel Prize → 諾貝爾獎). If you never edited the prompt it switches to the new version automatically; edited prompts are left alone. Each prompt field in Settings now shows a "Default" or "Customized" label.</li>
+
+    <li><strong>Simplified → Traditional conversion closer to Taiwan usage</strong>: 台 is no longer converted to 臺; half-width parentheses inside Chinese sentences become full-width and curly quotes become 「」; about 1K word-boundary mis-conversions are fixed (更复杂 → 更複雜, 百年历史 → 百年歷史, 这只是 → 這只是); 了解 and 克制 keep their common Taiwan forms. Pages marked as Traditional Chinese whose text is actually Simplified are now converted too.</li>
+
+    <li><strong>Video subtitles</strong>: auto-generated captions on YouTube and Google Drive no longer translate sound descriptions such as [Music], [Applause] or ♪ as dialogue; lines with nothing else are skipped and cost nothing. Uploaded captions are unaffected.</li>
+
+    <li><strong>Web translation fixes</strong>: text meant only for screen readers no longer shows up after translation, and checkboxes, footnote back-links and heading anchors stay as they were; drop-cap paragraphs no longer leave the original first letter behind; comments that some sites wrap in <code>&lt;pre&gt;</code> are no longer mistaken for code and skipped.</li>
+
+    <li><strong>Shortcuts in Safari Split View</strong> (Mac App Store version): with two windows side by side in full screen, <code>⌥S</code> / <code>⌥A</code> / <code>⌥D</code> / <code>⌥I</code> now act on the side that has keyboard focus.</li>
+
+    <li><strong>Dark mode fix</strong> (App Store version): in system dark mode, checkboxes, radio buttons and sliders in the toolbar icon menu, Settings and the document translation page are no longer drawn as black boxes.</li>
+  </ul>
+
   <h2>v2.7.7 <span class="release-date">Released 2026-11-23</span></h2>
   <p class="release-meta">Compared with the previous store version v2.7.1</p>
 

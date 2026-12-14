@@ -398,7 +398,7 @@
         </a>
         <a href="https://github.com/jimmysu0309/shinkansen/releases" class="btn-download secondary">
           <span data-i18n="btn.github.text">GitHub 下載 beta 版手動安裝</span>
-          <span class="btn-version">v2.7.18 · beta</span>
+          <span class="btn-version">v2.8.0 · beta</span>
         </a>
       </div>
       <p class="hero-sub" data-i18n="hero.sub">開放原始碼 · <a href="https://github.com/jimmysu0309/shinkansen#readme">使用說明</a> · <a href="release-notes.html">更新紀錄</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a></p>
@@ -410,11 +410,11 @@
     <div class="container">
       <h2 data-i18n="recent.heading">近期重大更新</h2>
       <ul class="recent-updates">
+        <li data-i18n="recent.findReplace"><strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格</li>
+        <li data-i18n="recent.anthropic"><strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可，瀏覽器直連所需的 header 自動帶上</li>
+        <li data-i18n="recent.zhTaiwan"><strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）</li>
         <li data-i18n="recent.cheaper"><strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費</li>
-        <li data-i18n="recent.math"><strong>數學公式完整保留</strong>，網頁上以 MathML、MathJax、KaTeX 排版的公式（含化學式）不送翻譯，段落內的行內公式原樣留在譯文中</li>
         <li data-i18n="recent.xSubtitle"><strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕</li>
-        <li data-i18n="recent.pdf"><strong>PDF 翻譯版面與穩定性改善</strong>，表格、目錄與圖文頁的版面大幅修正；檔案上限 50 MB / 300 頁，可指定翻譯頁數範圍</li>
-        <li data-i18n="recent.hover"><strong>懸停翻譯</strong>，按住修飾鍵、游標停在段落上即只翻譯那一段，譯文原地注入；設定頁「翻譯快速鍵」區塊可選修飾鍵與雙語 / 單語顯示，預設關閉</li>
         <li data-i18n="recent.ios"><strong>iOS / iPadOS 版</strong>正式登陸 <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a>，Safari 擴充功能搭配多指觸控翻譯與懸浮按鈕，開箱即用；iPad 與 iPhone 橫向也能翻譯文件</li>
       </ul>
     </div>
@@ -508,7 +508,7 @@
         </div>
         <div class="feature">
           <h3 data-i18n="feature.edit.title">編輯譯文</h3>
-          <p data-i18n="feature.edit.body">翻譯完成後直接在頁面上修改譯文，翻得不理想的地方手動改掉；要列印、存 PDF 或讓閱讀器擷取前先修好</p>
+          <p data-i18n="feature.edit.body">翻譯完成後直接在頁面上修改譯文，翻得不理想的地方手動改掉，也能<strong>搜尋取代</strong>同一個詞、可逐步復原；要列印、存 PDF 或讓閱讀器擷取前先修好</p>
         </div>
         <div class="feature">
           <h3 data-i18n="feature.instapaper.title">送到 Instapaper</h3>
@@ -540,11 +540,11 @@
         </div>
         <div class="feature">
           <h3 data-i18n="feature.engines.title">三翻譯引擎</h3>
-          <p data-i18n="feature.engines.body">Gemini + Google Translate + <strong>自訂模型</strong>（OpenAI 相容端點，API 格式可選 Chat Completions 或 Responses，可接 OpenRouter / Together / Ollama 本機等百種模型）並存，依場景自由切換</p>
+          <p data-i18n="feature.engines.body">Gemini + Google Translate + <strong>自訂模型</strong>（OpenAI 相容端點，API 格式可選 Chat Completions 或 Responses，可接 OpenRouter / Together / Ollama 本機等百種模型，也能直連 Anthropic）並存，依場景自由切換</p>
         </div>
         <div class="feature">
           <h3 data-i18n="feature.zhconvert.title">簡繁互轉完全免費</h3>
-          <p data-i18n="feature.zhconvert.body">內建 OpenCC 字典本地轉換——<strong>不需 API Key、不打 API、離線可用</strong>，詞組級涵蓋台灣慣用詞（軟件→軟體、視頻→影片）。自動互轉預設開啟，目標是繁體時簡體網頁載入即轉繁體，目標是簡體時反向轉換</p>
+          <p data-i18n="feature.zhconvert.body">內建 OpenCC 字典本地轉換——<strong>不需 API Key、不打 API、離線可用</strong>，詞組級涵蓋台灣慣用詞（軟件→軟體、視頻→影片），簡轉繁採台灣慣用的「台」與全形標點。自動互轉預設開啟，目標是繁體時簡體網頁載入即轉繁體，目標是簡體時反向轉換</p>
         </div>
         <div class="feature">
           <h3 data-i18n="feature.shortcuts.title">自訂快速鍵</h3>
@@ -627,11 +627,11 @@
           'hero.sub': '開放原始碼 · <a href="https://github.com/jimmysu0309/shinkansen#readme">使用說明</a> · <a href="release-notes.html">更新紀錄</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': '近期重大更新',
+          'recent.findReplace': '<strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格',
+          'recent.anthropic': '<strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可，瀏覽器直連所需的 header 自動帶上',
+          'recent.zhTaiwan': '<strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）',
           'recent.cheaper': '<strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費',
-          'recent.math': '<strong>數學公式完整保留</strong>，網頁上以 MathML、MathJax、KaTeX 排版的公式（含化學式）不送翻譯，段落內的行內公式原樣留在譯文中',
           'recent.xSubtitle': '<strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕',
-          'recent.pdf': '<strong>PDF 翻譯版面與穩定性改善</strong>，表格、目錄與圖文頁的版面大幅修正；檔案上限 50 MB / 300 頁，可指定翻譯頁數範圍',
-          'recent.hover': '<strong>懸停翻譯</strong>，按住修飾鍵、游標停在段落上即只翻譯那一段，譯文原地注入；設定頁「翻譯快速鍵」區塊可選修飾鍵與雙語 / 單語顯示，預設關閉',
           'recent.ios': '<strong>iOS / iPadOS 版</strong>正式登陸 <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a>，Safari 擴充功能搭配多指觸控翻譯與懸浮按鈕，開箱即用；iPad 與 iPhone 橫向也能翻譯文件',
 
           'privacy.heading': '為什麼做 Shinkansen？',
@@ -671,7 +671,7 @@
           'feature.floating.title': '懸浮按鈕',
           'feature.floating.body': '頁面邊緣的懸浮按鈕點一下翻譯、長按切換引擎或叫出選單，位置、大小、透明度可調',
           'feature.edit.title': '編輯譯文',
-          'feature.edit.body': '翻譯完成後直接在頁面上修改譯文，翻得不理想的地方手動改掉；要列印、存 PDF 或讓閱讀器擷取前先修好',
+          'feature.edit.body': '翻譯完成後直接在頁面上修改譯文，翻得不理想的地方手動改掉，也能<strong>搜尋取代</strong>同一個詞、可逐步復原；要列印、存 PDF 或讓閱讀器擷取前先修好',
           'feature.instapaper.title': '送到 Instapaper',
           'feature.instapaper.body': '把翻譯後的整篇文章一鍵存進 Instapaper，附翻譯目標語言的文章摘要，日後可以重讀',
           'feature.glossary.title': '固定術語表',
@@ -687,9 +687,9 @@
           'feature.cost.title': '費用透明',
           'feature.cost.body': '每次翻譯即時顯示花費多少錢，設定頁可回查過去每一筆翻譯紀錄的 token 用量與費用，支援圖表與 CSV 匯出',
           'feature.engines.title': '三翻譯引擎',
-          'feature.engines.body': 'Gemini + Google Translate + <strong>自訂模型</strong>（OpenAI 相容端點，API 格式可選 Chat Completions 或 Responses，可接 OpenRouter / Together / Ollama 本機等百種模型）並存，依場景自由切換',
+          'feature.engines.body': 'Gemini + Google Translate + <strong>自訂模型</strong>（OpenAI 相容端點，API 格式可選 Chat Completions 或 Responses，可接 OpenRouter / Together / Ollama 本機等百種模型，也能直連 Anthropic）並存，依場景自由切換',
           'feature.zhconvert.title': '簡繁互轉完全免費',
-          'feature.zhconvert.body': '內建 OpenCC 字典本地轉換——<strong>不需 API Key、不打 API、離線可用</strong>，詞組級涵蓋台灣慣用詞（軟件→軟體、視頻→影片）。自動互轉預設開啟，目標是繁體時簡體網頁載入即轉繁體，目標是簡體時反向轉換',
+          'feature.zhconvert.body': '內建 OpenCC 字典本地轉換——<strong>不需 API Key、不打 API、離線可用</strong>，詞組級涵蓋台灣慣用詞（軟件→軟體、視頻→影片），簡轉繁採台灣慣用的「台」與全形標點。自動互轉預設開啟，目標是繁體時簡體網頁載入即轉繁體，目標是簡體時反向轉換',
           'feature.shortcuts.title': '自訂快速鍵',
           'feature.shortcuts.body': '三組可自訂快速鍵（<code>Alt+A</code> / <code>Alt+S</code> / <code>Alt+D</code>），一鍵切換翻譯引擎與模型',
           'feature.notranslate.title': '尊重「不要翻譯」標記',
@@ -728,11 +728,11 @@
           'hero.sub': 'Open source · <a href="https://github.com/jimmysu0309/shinkansen#readme">Documentation</a> · <a href="release-notes.en.html">Release notes</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': 'Recent major updates',
+          'recent.findReplace': '<strong>Find &amp; replace in the translation editor</strong> — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.',
+          'recent.anthropic': '<strong>Custom models connect directly to Anthropic</strong> — set the Base URL to <code>https://api.anthropic.com/v1</code> and use a Claude model name as the model ID; the header required for direct browser access is added automatically.',
+          'recent.zhTaiwan': '<strong>Simplified → Traditional conversion closer to Taiwan usage</strong> — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).',
           'recent.cheaper': '<strong>Cheaper re-translation</strong> — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.',
-          'recent.math': '<strong>Math formulas kept intact</strong> — formulas typeset with MathML, MathJax or KaTeX on web pages (chemical formulas included) are not sent for translation; inline formulas stay in place inside the translated paragraph.',
           'recent.xSubtitle': '<strong>X (Twitter) video subtitles</strong> — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X\'s native captions.',
-          'recent.pdf': '<strong>PDF translation: better layout and stability</strong> — major layout fixes for tables, tables of contents and pages that mix figures with text; files up to 50 MB / 300 pages, with an optional page range.',
-          'recent.hover': '<strong>Hover translation</strong> — hold a modifier key and rest the cursor on a paragraph to translate just that one, in place; pick the modifier and bilingual / monolingual display under "Translation shortcuts" in Settings (off by default).',
           'recent.ios': '<strong>iOS / iPadOS version</strong> is now on the <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a> — Safari extension with multi-finger touch translate and the floating button, ready out of the box. iPad and iPhone (in landscape) can also translate documents.',
 
           'privacy.heading': 'Why Shinkansen?',
@@ -772,7 +772,7 @@
           'feature.floating.title': 'Floating button',
           'feature.floating.body': 'A draggable button at the page edge: tap to translate, long-press to switch engines or open the menu. Position, size and opacity are adjustable.',
           'feature.edit.title': 'Edit translations in place',
-          'feature.edit.body': 'After translation finishes, edit any passage right on the page to fix awkward wording — before you print, save as PDF or send it to a reader app.',
+          'feature.edit.body': 'After translation finishes, edit any passage right on the page to fix awkward wording, or use <strong>find &amp; replace</strong> to change a word everywhere, with step-by-step undo — before you print, save as PDF or send it to a reader app.',
           'feature.instapaper.title': 'Send to Instapaper',
           'feature.instapaper.body': 'Save the whole translated article to Instapaper in one click, with a summary in your target language, for later re-reading.',
           'feature.glossary.title': 'Custom glossary',
@@ -788,9 +788,9 @@
           'feature.cost.title': 'Transparent pricing',
           'feature.cost.body': 'Cost is shown live during translation. The settings page tracks token usage and cost for every past run, with charts and CSV export.',
           'feature.engines.title': 'Three translation engines',
-          'feature.engines.body': 'Gemini + Google Translate + <strong>custom models</strong> (any OpenAI-compatible endpoint, Chat Completions or Responses format — OpenRouter / Together / local Ollama, etc.) coexist. Switch freely depending on context.',
+          'feature.engines.body': 'Gemini + Google Translate + <strong>custom models</strong> (any OpenAI-compatible endpoint, Chat Completions or Responses format — OpenRouter / Together / local Ollama, etc., or Anthropic directly) coexist. Switch freely depending on context.',
           'feature.zhconvert.title': 'Free Chinese variant conversion',
-          'feature.zhconvert.body': 'Built-in OpenCC dictionaries convert between Simplified and Traditional Chinese locally — <strong>no API key, no API calls, works offline</strong> — with phrase-level Taiwan-convention mapping. Auto-convert is on by default: Simplified pages convert to Traditional when that is your target, and the other way round when Simplified is.',
+          'feature.zhconvert.body': 'Built-in OpenCC dictionaries convert between Simplified and Traditional Chinese locally — <strong>no API key, no API calls, works offline</strong> — with phrase-level Taiwan-convention mapping, including the common Taiwan form of 台 and full-width punctuation. Auto-convert is on by default: Simplified pages convert to Traditional when that is your target, and the other way round when Simplified is.',
           'feature.shortcuts.title': 'Custom shortcuts',
           'feature.shortcuts.body': 'Three customizable shortcuts (<code>Alt+A</code> / <code>Alt+S</code> / <code>Alt+D</code>) for switching engines and models on the fly.',
           'feature.notranslate.title': 'Respects do-not-translate markup',
