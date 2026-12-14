@@ -7,7 +7,7 @@
 憑證讀 ~/.shinkansen-amo-creds（同 firefox-amo-submit.sh：標準 export 兩行或裸值兩行）。
 JWT HS256 用標準庫 hmac 自簽，零相依。AMO 限制：release_notes 每語 ≤ 3000 字。
 """
-import argparse, base64, hashlib, hmac, json, os, pathlib, sys, time, urllib.request, urllib.error
+import argparse, base64, hashlib, hmac, json, os, pathlib, sys, time, urllib.request, urllib.error, html, re
 
 ADDON = 'shinkansen@jimmy.zm.su'
 API = 'https://addons.mozilla.org/api/v5'
@@ -88,7 +88,10 @@ def main():
         print(f'  {loc}: {len(got.get(loc) or "")} 字')
     # 讀回驗證（帶 cache-buster）
     back = call('GET', f'/addons/addon/{ADDON}/versions/{vid}/?_={int(time.time())}', jwt(key, secret))
-    ok = all((back.get('release_notes') or {}).get(loc) == notes[loc] for loc in notes)
+    # AMO 存檔時會把網址自動轉成外連轉址的 <a> 連結、把 & 轉成 &amp;，比對前先還原
+    def norm(t):
+        return html.unescape(re.sub(r'<a\b[^>]*>(.*?)</a>', r'\1', t or '', flags=re.S))
+    ok = all(norm((back.get('release_notes') or {}).get(loc)) == notes[loc] for loc in notes)
     print('讀回一致' if ok else '讀回不一致（AMO 快取可能延遲，稍後再查）')
 
 
