@@ -7,6 +7,12 @@
 
 ## v2.7.x
 
+**v2.7.18**——**自訂模型可直接連 Anthropic（Claude）**。
+
+- 自訂模型的 Base URL 填 `https://api.anthropic.com/v1` 時，先前按「測試」或翻譯會出現「CORS requests must set 'anthropic-dangerous-direct-browser-access' header」錯誤；現在會自動帶上 Anthropic 要求的瀏覽器直連 header，模型 ID 直接填 Claude 的模型名稱（例如 `claude-haiku-5-5`）即可
+- 思考強度對 Claude 選「低／中／高」先前會送出 Anthropic 不接受的參數而翻譯失敗；現在改成使用模型預設的思考，「關閉」照常關閉思考
+- 模型不允許關閉思考時（例如部分旗艦模型），會自動拿掉思考參數重送一次，不會因為設定成「關閉」就翻譯失敗
+
 **v2.7.17**——**修正部分網站的留言整段沒被翻譯**。
 
 - 有些網站把留言內文包在 `<pre>` 裡（只為了保留換行），文字本身用的是一般字型；先前這類留言會被誤判成程式碼區塊而整段跳過，現在會正常翻譯

@@ -1985,7 +1985,7 @@ async function testCustomProvider(payload) {
   const url = resolveEndpointUrl(baseUrl, apiFormat);
   try {
     // 與正式翻譯同一支 buildRequestHeaders（單一資料源）
-    const headers = { 'Content-Type': 'application/json', ...buildRequestHeaders(apiKey, extraHeadersJson) };
+    const headers = { 'Content-Type': 'application/json', ...buildRequestHeaders(apiKey, extraHeadersJson, undefined, baseUrl) };
     const reqBody = buildRequestBody({ apiFormat, user: 'ping' });
     if (model) reqBody.model = model;
     const resp = await fetchWithTimeout(url, {

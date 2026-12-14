@@ -6,7 +6,7 @@
 - 建立日期：2026-04-08
 - 最後更新：2026-11-17（v2.7.0）
 - 目標平台：Chrome / Firefox / Safari（macOS）/ Safari（iOS・iPadOS），四平台共用同一份 source（Manifest V3）
-- 目前 Extension 版本：2.7.17
+- 目前 Extension 版本：2.7.18
 
 ---
 
@@ -31,7 +31,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 ## 2. 功能範圍
 
-### 2.1 已實作（v2.7.17 為止）
+### 2.1 已實作（v2.7.18 為止）
 
 詳細版本歷史見 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -156,7 +156,8 @@ client 端不做預防性節流，配額由 API 端 429 回應把關：
 - **設定欄位**：`baseUrl`（預設 OpenRouter）、`model`（預設 `openai/gpt-5.4-mini`；留空 = 不送 model 欄位，配合 Ollama / llama.cpp 單模型 server）、獨立 `systemPrompt`、`temperature`（留空 = 不送，配合只接受自家預設的 reasoning model）、計價（`inputPerMTok` / `outputPerMTok`，USD / 1M tokens，填 0 = 不顯示費用）
 - **Cache 命中折扣** `cachedDiscount`（0–1，預設 0.90）：空白時依 baseUrl 自動推導各家折扣（OpenAI / Anthropic 命中部分付 10%、DeepSeek 2%、xAI 20%、其他端點 50%）；填 0 才是「沒有折扣」
 - **API 格式** `apiFormat`（`chat` 預設 / `responses`）：決定請求的路徑與格式。`chat` = Chat Completions，送往 `<baseUrl>/chat/completions`，幾乎所有相容端點都支援；`responses` = Responses API，送往 `<baseUrl>/responses`，給只開放這種格式的端點或模型使用。翻譯、術語表抽取與設定頁「測試」按鈕都依這個設定；Base URL 若貼了完整端點（結尾已是 `/chat/completions` 或 `/responses`），路徑仍以這個設定為準。選 `responses` 時：請求一律帶 `store: false`（不讓供應商保存請求內容）、思考強度改以 `reasoning.effort` 送出、輸出上限的欄位名是 `max_output_tokens`（要調整時填在 `extraBodyJson`）；不走串流、不使用伺服器端對話狀態。端點或模型回 400 表示不接受自動帶上的 `reasoning` 或 `temperature` 時，會拿掉該參數自動重試一次
-- **Thinking 控制** `thinkingLevel`（auto / off / low / medium / high，預設 off）：自動翻譯成各家 provider 的對應參數；`extraBodyJson` 供進階使用者透傳自訂欄位
+- **Thinking 控制** `thinkingLevel`（auto / off / low / medium / high，預設 off）：自動翻譯成各家 provider 的對應參數；`extraBodyJson` 供進階使用者透傳自訂欄位。Base URL 為 Anthropic（`api.anthropic.com`）時只有 `off` 有作用（送出關閉思考），low / medium / high 不送任何思考參數＝模型預設思考；模型不允許關閉思考而回 400 時，拿掉思考參數自動重試一次
+- **直連 Anthropic**：Base URL 為 `api.anthropic.com` 時，翻譯、術語表抽取與設定頁「測試」按鈕的請求自動帶 `anthropic-dangerous-direct-browser-access: true`（Anthropic 要求瀏覽器端直連的請求帶這個 header，否則回 CORS 錯誤）；自訂 request headers 填了同名 header 時以使用者的為準
 - **自訂 request headers**（選填，JSON 物件）：給「除了 API Key 還要求額外 header」的端點使用（session id、`api-key`、gateway 路由標記等），翻譯、術語表抽取與設定頁「測試」按鈕的每個請求都會帶上。自行填了 `Authorization` 時取代 API Key 產生的那一個；`Content-Type` / `Content-Length` 不可覆寫。格式有誤時：「測試」按鈕直接回報且不送出請求，正式翻譯則略過有問題的項目並在 Debug 分頁記一條 warn。值可能含憑證，保存方式比照 API Key（見 §8.2 機密）
 - **強化段序號標記** `useStrongSegMarker`（預設開）：防本機量化模型把段落標記誤譯進譯文；商用 LLM 使用者可關閉省 token
 - **API 逾時** `fetchTimeoutSec`（預設 90 秒，範圍 5–600）：本機 LLM 冷啟動可調高

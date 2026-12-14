@@ -4,7 +4,7 @@
 // 各家 provider thinking schema 差異對照(2026-04 校準,文件來源見 CHANGELOG):
 //   OpenRouter unified  : reasoning: { effort: 'low'/'medium'/'high', exclude: true }
 //   DeepSeek native     : thinking: { type: 'enabled'/'disabled' }（request body 頂層）
-//   Anthropic Claude    : thinking: { type: 'enabled'/'disabled'/'adaptive', budget_tokens }
+//   Anthropic Claude    : thinking: { type: 'disabled' }（OpenAI 相容端點不收 adaptive、忽略 reasoning_effort，見 buildNativeThinking）
 //   OpenAI o-series     : reasoning_effort: 'minimal'/'low'/'medium'/'high'
 //   Grok (xAI)          : reasoning_effort: 'low'/'medium'/'high'/'xhigh'(只多 agent model 支援)
 //   Qwen                : enable_thinking: true/false（request body 頂層）
@@ -87,8 +87,13 @@ export function buildNativeThinking(provider, level, apiFormat) {
       return { thinking: { type: level === 'off' ? 'disabled' : 'enabled' } };
 
     case 'claude':
+      // api.anthropic.com 只能走它的 OpenAI 相容端點（本檔是 Chat Completions body），那層的規則
+      //（2026-12 校準）：`thinking: {type:'adaptive'}` 直接 400；`reasoning_effort` 被忽略；
+      // 沒有可調思考強度的欄位；Claude 5 系列不送 thinking 就是預設開啟。所以「低 / 中 / 高」
+      // 一律不送（= 模型預設思考），只有「關閉」送 disabled。模型不接受 disabled 時（例如
+      // 不能關思考的型號）回 400，lib/openai-compat.js rejectedAutoParam 會拿掉 thinking 重打。
       if (level === 'off') return { thinking: { type: 'disabled' } };
-      return { thinking: { type: 'adaptive' } };
+      return {};
 
     case 'openai-o':
       // 'off' 用 'minimal'(no real disable);'low'/'medium'/'high' 直送

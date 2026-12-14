@@ -298,6 +298,7 @@ Shinkansen 有兩層快取機制，各自在不同階段省錢：
 - **Together / Groq / Fireworks** 等模型供應商
 - **Ollama 本機**（`http://localhost:11434/v1`）：跑你自己的開源模型，零成本零延遲
 - **OpenAI 自家**（`https://api.openai.com/v1`）
+- **Anthropic 直連**（`https://api.anthropic.com/v1`，模型 ID 填 Claude 的模型名稱，例如 `claude-haiku-5-5`）：瀏覽器直連所需的 header 會自動帶上；Temperature 請留空，思考強度只有「關閉」有作用（低／中／高都是用模型預設的思考）
 
 ### 設定步驟
 
@@ -360,7 +361,7 @@ LLM 在翻譯長文時，前後文的人名、地名翻譯容易出現不一致�
 
 ## 目前版本
 
-v2.7.17 — 完整功能清單與規格詳見 [SPEC.md](SPEC.md)。
+v2.7.18 — 完整功能清單與規格詳見 [SPEC.md](SPEC.md)。
 
 ## 授權
 

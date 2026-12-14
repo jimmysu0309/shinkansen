@@ -298,6 +298,7 @@ In addition to Gemini and Google Translate, you can connect one OpenAI-compatibl
 - **Together / Groq / Fireworks** and other model providers
 - **Local Ollama** (`http://localhost:11434/v1`): run open-source models on your own machine — zero cost, zero latency
 - **OpenAI directly** (`https://api.openai.com/v1`)
+- **Anthropic directly** (`https://api.anthropic.com/v1`, with a Claude model name as the model ID, e.g. `claude-haiku-5-5`): the header required for direct browser access is added automatically; leave Temperature blank, and only "Off" has an effect for the thinking level (Low / Medium / High all use the model's default thinking)
 
 ### Setup steps
 
@@ -356,7 +357,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.7.17 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.7.18 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

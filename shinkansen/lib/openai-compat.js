@@ -28,7 +28,7 @@ import { debugLog } from './logger.js';
 import { DELIMITER, MARKER_COMPACT, MARKER_STRONG, packChunks, buildEffectiveSystemInstruction, isValidGlossaryEntry } from './system-instruction.js';
 // v1.6.18: thinking 控制 mapping（各家 provider 的 thinking schema 不同，統一成
 // thinkingLevel 'auto/off/low/medium/high' + extraBodyJson 進階透傳）
-import { buildThinkingPayload } from './openai-compat-thinking.js';
+import { buildThinkingPayload, detectProvider } from './openai-compat-thinking.js';
 import { codedError } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
 
 import {
@@ -98,16 +98,37 @@ export function parseExtraHeaders(raw) {
 }
 
 /**
+ * 依端點補協定層必要的 header。
+ *
+ * Anthropic（api.anthropic.com 的 OpenAI 相容端點）：請求帶了 Origin（擴充功能的 service
+ * worker fetch 會帶 chrome-extension:// Origin）就被當成瀏覽器 CORS 請求，沒有
+ * `anthropic-dangerous-direct-browser-access: true` 一律回
+ * 「CORS requests must set 'anthropic-dangerous-direct-browser-access' header」。
+ * 這把 key 本來就是使用者自己的、只存在本機，正是這個 header 要求的「使用者自備 key」情境。
+ */
+function providerRequiredHeaders(baseUrl) {
+  if (baseUrl && detectProvider(baseUrl, '') === 'claude') {
+    return { 'anthropic-dangerous-direct-browser-access': 'true' };
+  }
+  return {};
+}
+
+/**
  * 組自訂模型請求的 headers（不含 Content-Type，由呼叫端 / fetchWithRetry 補）。
  * apiKey 為空不送 Authorization（本機 llama.cpp / Ollama）；使用者在自訂 headers 內自己給了
  * Authorization（任意大小寫）時以使用者的為準，不重複送。
+ * baseUrl 用來補端點協定層必要的 header（providerRequiredHeaders）；使用者自訂 headers
+ * 最後 spread，同名時以使用者的為準。
  */
-export function buildRequestHeaders(apiKey, extraHeadersJson, onWarn) {
+export function buildRequestHeaders(apiKey, extraHeadersJson, onWarn, baseUrl) {
   const { headers: extra, errors } = parseExtraHeaders(extraHeadersJson);
   if (onWarn) for (const msg of errors) onWarn(msg);
   const userSetsAuth = Object.keys(extra).some((k) => k.toLowerCase() === 'authorization');
-  const base = (apiKey && !userSetsAuth) ? { 'Authorization': `Bearer ${apiKey}` } : {};
-  return { ...base, ...extra };
+  const auth = (apiKey && !userSetsAuth) ? { 'Authorization': `Bearer ${apiKey}` } : {};
+  const required = providerRequiredHeaders(baseUrl);
+  const extraLower = new Set(Object.keys(extra).map((k) => k.toLowerCase()));
+  for (const k of Object.keys(required)) if (extraLower.has(k.toLowerCase())) delete required[k];
+  return { ...auth, ...required, ...extra };
 }
 
 // ─── API 格式：Chat Completions / Responses（issue #74）──────────
@@ -215,10 +236,14 @@ export function parseResponseBody(json, apiFormat) {
  *   - temperature：reasoning 模型只吃自家預設值（issue #60），兩種格式都適用
  *   - reasoning（僅 Responses 格式）：非 reasoning 模型不收 reasoning 參數、部分 model 的
  *     effort 不收 'none'。思考強度預設「關閉」會自動帶這個欄位，不能讓預設值把請求打掛
+ *   - thinking：思考強度「關閉」對 Claude / DeepSeek 自動帶 `thinking: {type:'disabled'}`，
+ *     不允許關思考的型號回 400（例如 Claude Opus 5.5）
  */
 function rejectedAutoParam(body, errMsg, apiFormat) {
   if ('temperature' in body && /temperature/i.test(errMsg)) return 'temperature';
   if (apiFormat === 'responses' && 'reasoning' in body && /reasoning/i.test(errMsg)) return 'reasoning';
+  // 思考強度「關閉」自動帶的 thinking: {type:'disabled'}（Claude / DeepSeek）：模型不允許關思考時回 400
+  if ('thinking' in body && /thinking/i.test(errMsg)) return 'thinking';
   return null;
 }
 
@@ -291,7 +316,7 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
   // v1.6.7: apiKey 為空時不送 Authorization（本機 llama.cpp / Ollama 等不需要 key）
   // 自訂 headers（issue #78）格式有錯的項目略過 + warn，不阻斷翻譯（同 extraBodyJson）
   const headers = buildRequestHeaders(apiKey, extraHeadersJson,
-    (msg) => { debugLog('warn', 'api', `customProvider extra headers: ${msg}`); });
+    (msg) => { debugLog('warn', 'api', `customProvider extra headers: ${msg}`); }, baseUrl);
 
   await debugLog('info', 'api', 'openai-compat request', {
     baseUrl, model, apiFormat, segments: texts.length, chars: joined.length,
@@ -463,7 +488,7 @@ export async function extractGlossary(compressedText, settings) {
 
   const url = resolveEndpointUrl(baseUrl, apiFormat);
   const headers = buildRequestHeaders(apiKey, cp.extraHeadersJson,
-    (msg) => { debugLog('warn', 'glossary', `customProvider extra headers: ${msg}`); });
+    (msg) => { debugLog('warn', 'glossary', `customProvider extra headers: ${msg}`); }, baseUrl);
 
   await debugLog('info', 'glossary', 'openai-compat glossary extraction request', {
     baseUrl, model, chars: compressedText.length, fetchTimeoutMs,
