@@ -11,7 +11,7 @@ The name *Shinkansen* (新幹線, "bullet train") evokes a fast, smooth, frictio
 ## Recent major updates
 
 - **Find & replace in the translation editor** — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.
-- **Custom models connect directly to Anthropic** — set the Base URL to `https://api.anthropic.com/v1` and use a Claude model name as the model ID; the header required for direct browser access is added automatically.
+- **Custom models connect directly to Anthropic** — set the Base URL to `https://api.anthropic.com/v1` and use a Claude model name as the model ID.
 - **Simplified → Traditional conversion closer to Taiwan usage** — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).
 - **Cheaper re-translation** — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.
 - **X (Twitter) video subtitles** — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X's native captions; muted autoplay videos in the timeline are skipped and cost nothing.
