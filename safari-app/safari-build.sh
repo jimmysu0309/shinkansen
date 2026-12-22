@@ -119,6 +119,8 @@ xcodebuild -project "$PROJECT_FILE" \
 
 # 4. archive
 echo "==> xcodebuild archive..."
+# archive 會把中間產物登記成 Safari 擴充功能,結束時(含中途失敗)一律取消登記
+trap 'bash safari-app/unregister-build-artifacts.sh || true' EXIT
 xcodebuild -project "$PROJECT_FILE" \
   -scheme Shinkansen \
   -configuration Release \
