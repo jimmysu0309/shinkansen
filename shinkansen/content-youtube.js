@@ -1534,6 +1534,24 @@
       return { action: 'switch-to-native', track: p1, reason: 'p1-switch-to-native' };
     }
 
+    // P1.7: 原音就是目標語（口說語 base 相同，zh-Hant 原音對 zh-TW / zh-CN target 皆算），
+    // 卻沒有「明確標示目標語」的字幕軌（P1 沒命中）→ 不翻譯、不開字幕。
+    // 必須排在 P1.5 之前：聽得懂原音就不需要字幕，只標 `zh`（分不出繁簡）的軌也不該為此打開 CC
+    // （實測 iYyxlQdX_ys：zh-Hant 原音 + `zh` 手動軌 + en 配音 ASR，舊順序先命中 P1.5 把字幕打開）。
+    // 典型：中文影片開了 YouTube 自動配音，字幕軌只剩英文配音的 ASR（實測 yQvJM7PsMnc：
+    // 音軌 zh-Hant 原音 + en-US 自動配音，字幕軌只有 en ASR）。舊行為把唯一 ASR 當原音
+    // 切過去再翻回中文 = 白燒 token 得到二手譯文。
+    // 只認 YouTube 明示（acont=original / 單一音軌）的原音語言：多音軌影片退「預設音軌」時
+    // 會依觀看者語言指向配音，不可據以判斷。
+    const h = hints || {};
+    if (h.originalAudioLangExplicit === true && typeof h.originalAudioLang === 'string' && h.originalAudioLang) {
+      const audioBase = h.originalAudioLang.toLowerCase().split('-')[0];
+      const targetBase = String(targetLanguage || '').toLowerCase().split('-')[0];
+      if (audioBase && audioBase === targetBase) {
+        return { action: 'skip-source-is-target', sourceLanguage: h.originalAudioLang, reason: 'p1c-original-audio-is-target', sourceVia: 'audio-lang' };
+      }
+    }
+
     // P1.5: 模糊 base-lang 原生候選(zh-TW / zh-CN target 的 `zh` 軌,手動優先於 ASR)。
     // metadata 分不出繁簡,不能走 'switch-to-native'(單語 caller 會盲目 stop,若軌
     // 實際是簡中就留一版沒翻的簡中);改回 'switch' 切過去,由下游
@@ -1556,22 +1574,6 @@
           return { action: 'noop', track: p1b, sourceLanguage: p1b.languageCode, reason: 'p1b-ambiguous-native-active' };
         }
         return { action: 'switch', track: p1b, sourceLanguage: p1b.languageCode, reason: 'p1b-ambiguous-native' };
-      }
-    }
-
-    // P1.7: 原音就是目標語（口說語 base 相同，zh-Hant 原音對 zh-TW / zh-CN target 皆算），
-    // 卻沒有任何目標語字幕軌（P1 / P1.5 都沒命中）→ 不翻譯、不開字幕。
-    // 典型：中文影片開了 YouTube 自動配音，字幕軌只剩英文配音的 ASR（實測 yQvJM7PsMnc：
-    // 音軌 zh-Hant 原音 + en-US 自動配音，字幕軌只有 en ASR）。舊行為把唯一 ASR 當原音
-    // 切過去再翻回中文 = 白燒 token 得到二手譯文。
-    // 只認 YouTube 明示（acont=original / 單一音軌）的原音語言：多音軌影片退「預設音軌」時
-    // 會依觀看者語言指向配音，不可據以判斷。
-    const h = hints || {};
-    if (h.originalAudioLangExplicit === true && typeof h.originalAudioLang === 'string' && h.originalAudioLang) {
-      const audioBase = h.originalAudioLang.toLowerCase().split('-')[0];
-      const targetBase = String(targetLanguage || '').toLowerCase().split('-')[0];
-      if (audioBase && audioBase === targetBase) {
-        return { action: 'skip-source-is-target', sourceLanguage: h.originalAudioLang, reason: 'p1c-original-audio-is-target', sourceVia: 'audio-lang' };
       }
     }
 
@@ -4755,7 +4757,7 @@
       //        translateWindowFrom(line 586 自動觸發)→ captionMap 寫入 → _applyBilingualMode
       //        在 caption 非 target 時自動藏 native + 顯示 overlay
       //        順帶 fire 一次提示 toast 告訴使用者「要看雙語請從 CC 選單切」
-      // skip-source-is-target：原音就是目標語、又沒有目標語字幕軌（只剩配音 ASR 等）→
+      // skip-source-is-target：原音就是目標語、又沒有明確標示目標語的字幕軌（只剩 `zh` 模糊軌 / 配音 ASR 等）→
       // 單雙語都停止，並把開著的字幕關掉（顯示配音 ASR 對看原音的使用者沒用）
       if (action === 'skip-source-is-target') {
         SK.sendLog('info', 'youtube', 'activation skipped (original audio already in target, no target caption track)');
