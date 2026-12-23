@@ -6,7 +6,7 @@
 - 建立日期：2026-04-08
 - 最後更新：2026-11-17（v2.7.0）
 - 目標平台：Chrome / Firefox / Safari（macOS）/ Safari（iOS・iPadOS），四平台共用同一份 source（Manifest V3）
-- 目前 Extension 版本：2.8.5
+- 目前 Extension 版本：2.8.6
 
 ---
 
@@ -31,7 +31,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 ## 2. 功能範圍
 
-### 2.1 已實作（v2.8.5 為止）
+### 2.1 已實作（v2.8.6 為止）
 
 詳細版本歷史見 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -171,7 +171,7 @@ client 端不做預防性節流，配額由 API 端 429 回應把關：
 
 **設定**：`settings.targetLanguage`，工具列圖示選單（popup）的「翻譯成」選單切換，改了立刻生效。
 
-**預設值推導**（依 `navigator.language`）：
+**預設值推導**（沒在選單選過語言時，依 `navigator.language`；翻譯、譯文的 `lang` 標記、簡繁自動互轉、字幕與提示訊息都用同一個結果）：
 
 | navigator.language | 推導 target |
 |---|---|
@@ -686,7 +686,8 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 - Header：icon 圖檔 + 名稱「Shinkansen」+ 版本號（動態讀取，連結至更新紀錄頁）+ 更新提示 dot
 - 升級歡迎 banner 與更新提示 banner（minor/major 進版觸發）
-- 主按鈕：「翻譯本頁」/「顯示原文」+「送到 Instapaper」按鈕（啟用時，§3.11）
+- 主按鈕：「翻譯本頁」/「顯示原文」
+- 次要按鈕列：「編輯譯文」與「送到 Instapaper」（啟用時，§3.11）同排；只有一顆時撐滿整排
 - 顯示模式 segmented control（單語覆蓋 / 雙語對照，§4.1）
 - 「翻譯成」目標語言 picker（§3.9）
 - 編輯譯文按鈕（頁面有譯文時顯示，含只被簡繁自動轉換 / 懸停翻譯處理過的頁面）：進入編輯模式後頁面浮動工具列提供「搜尋取代」/「復原」/「完成」；編輯中貼上降為純文字；連結邊界打字自動補回連結內（`lib/edit-link-repair.js`，與 EPUB 預覽編輯共用）
@@ -706,7 +707,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 - 三個字幕 toggle 都只影響當前分頁、不改設定，選單開啟時顯示的也是當前分頁的實際狀態（分頁尚未啟動且未手動切換過時顯示設定值）；預設是否自動翻譯字幕由設定頁的 `ytSubtitle.autoTranslate` 決定（三站共用）
 - 快取統計 + 清除快取按鈕
 - 累計費用 / token 顯示 +「清除」按鈕（只重設顯示基準點，不刪用量紀錄）
-- 狀態列（未設 Gemini API Key 且有 preset 用 Gemini 時顯示提示，該列可點，點了直接開設定頁）
+- 狀態列：沒有訊息時不顯示，有進度、結果或錯誤訊息才出現（未設 Gemini API Key 且有 preset 用 Gemini 時顯示提示，該列可點，點了直接開設定頁）
 - Footer：設定按鈕 +「翻譯文件」按鈕（§17）+ 快速鍵提示（動態讀取）
 
 ### 13.2 版本顯示

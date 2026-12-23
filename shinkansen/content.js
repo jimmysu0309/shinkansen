@@ -626,9 +626,7 @@
   // 同一份事實三條路徑各寫一份會 drift（工作流原則 §5），收斂於此。回傳 target language。
   SK.applyTranslateDisplaySettings = function applyTranslateDisplaySettings(settings) {
     settings = settings || {};
-    // 合法清單讀 content-ns.js 的 SK.TARGET_LANGUAGES（lib/storage.js 鏡像），不在這裡另寫一份
-    const TARGET = (typeof settings.targetLanguage === 'string' && SK.TARGET_LANGUAGES.includes(settings.targetLanguage))
-      ? settings.targetLanguage : 'zh-TW';
+    const TARGET = SK.resolveTargetLanguage(settings.targetLanguage);
     STATE.targetLanguage = TARGET;
     const mode = settings.displayMode;
     STATE.translatedMode = (mode === 'dual') ? 'dual' : 'single';

@@ -240,7 +240,6 @@
   let _ytModel = '';
   // 目標語言：Drive 頁自己從設定讀（SK.STATE.targetLanguage 要等整頁翻譯跑過才會寫入）
   let _targetLanguage = 'zh-TW';
-  const _normalizeTarget = (v) => ((typeof v === 'string' && SK.TARGET_LANGUAGES?.includes(v)) ? v : 'zh-TW');
 
   // ─── 關掉 YouTube embed player 的原生 CC ──────────────
   // 透過 IFrame Player API postMessage 'command' func='unloadModule' arg='captions'。
@@ -622,7 +621,7 @@
     DRIVE.currentEntryIdx = -2;
     try { _renderActiveCue(); } catch (_) { /* overlay 尚未建立 */ }
   };
-  SK._driveSetTargetLanguage = (v) => { _targetLanguage = _normalizeTarget(v); };
+  SK._driveSetTargetLanguage = (v) => { _targetLanguage = SK.resolveTargetLanguage(v); };
 
   // ─── Runtime gate ───────────────────────────────────
   // 只在 Drive viewer top frame 啟動實際 runtime(message listener / batch 翻譯 / iframe 偵測)。
@@ -637,7 +636,7 @@
       // v2.0.85:字幕雙語對照與整頁「顯示模式」合併——bilingualMode 唯一來源是
       // displayMode === 'dual'(舊 ytSubtitle.bilingualMode 殘留 key 忽略)
       const { ytSubtitle = {}, displayMode, targetLanguage } = await browser.storage.sync.get(['ytSubtitle', 'displayMode', 'targetLanguage']);
-      _targetLanguage = _normalizeTarget(targetLanguage);
+      _targetLanguage = SK.resolveTargetLanguage(targetLanguage);
       _autoTranslateEnabled = !_stoodDown && ytSubtitle.autoTranslate !== false;
       _engine = _normalizeDriveEngine(ytSubtitle.engine);
       _ytModel = ytSubtitle.model || '';
@@ -651,7 +650,7 @@
   })();
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
-    if (changes.targetLanguage) _targetLanguage = _normalizeTarget(changes.targetLanguage.newValue);
+    if (changes.targetLanguage) _targetLanguage = SK.resolveTargetLanguage(changes.targetLanguage.newValue);
     if (changes.ytSubtitle) {
       const newVal = changes.ytSubtitle.newValue || {};
       const nextEnabled = !_stoodDown && newVal.autoTranslate !== false;

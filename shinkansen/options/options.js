@@ -1563,12 +1563,20 @@ function isForbiddenTermsDefaultFor(terms, tl, defaults) {
   return true;
 }
 
-function _syncForbiddenTermsToTarget(newTl, oldTl) {
+async function _syncForbiddenTermsToTarget(newTl, oldTl) {
   // 切換當下表格內容還對應舊 target,「未客製」必須以舊 target 的預設判斷
   //(否則 en→zh-TW 時空表會被誤判成「zh-TW 刻意停用」而不給預設)
   if (!isForbiddenTermsDefaultFor(forbiddenTerms, oldTl, DEFAULT_FORBIDDEN_TERMS)) return; // 已客製化不動
-  forbiddenTerms = newTl === 'zh-TW' ? DEFAULT_FORBIDDEN_TERMS.map(t => ({ ...t })) : [];
+  // 清單可能跟目標語言一起被寫入（匯入、套用伺服器的設定、復原、另一個設定頁），表格還是舊的：
+  // 能不能刪要看 storage 現值，不能只看表格。寫入端一律先寫清單再寫目標語言，這裡讀到的就是新值
+  const { forbiddenTerms: stored } = await browser.storage.local.get('forbiddenTerms');
+  if (newTl !== _currentTargetLang) return; // 等待期間又換了語言，由後面那次處理
+  const customized = Array.isArray(stored) && !isLegacyDefaultForbiddenTerms(stored)
+    && !isForbiddenTermsDefaultFor(stored, newTl, DEFAULT_FORBIDDEN_TERMS);
+  if (customized) forbiddenTerms = stored;
+  else forbiddenTerms = newTl === 'zh-TW' ? DEFAULT_FORBIDDEN_TERMS.map(t => ({ ...t })) : [];
   renderForbiddenTermsTable();
+  if (customized) return;
   // 未客製 → storage 不該殘留 key：回收既有物化殘留 + 修「listener 只改 UI 不寫
   // storage」的 desync，讓 getSettings「未寫入才依 target 給預設」立即恢復生效
   browser.storage.local.remove('forbiddenTerms');

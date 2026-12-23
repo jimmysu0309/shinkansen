@@ -61,11 +61,17 @@ button.secondary {
 }
 button.secondary:hover { background: #f0f4ff; }
 
+/* 編輯譯文 / 送到 Instapaper 同排：兩顆各佔一列時，繁中 YouTube 頁最壞情況會超過瀏覽器
+   ~600px 上限（popup-height-cap.spec.js）。margin-top 由按鈕自己帶，兩顆都隱藏時整排高度 0 */
+.action-row { display: flex; gap: 8px; }
+/* 左右 padding 收到 4px：簡中「发送到 Instapaper」半寬時才不折行 */
+.action-row button.secondary { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; }
+
 .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
+  margin-top: 9px;
   font-size: 13px;
 }
 /* v1.6.23：同 .update-dot / .update-banner 的 hidden 覆寫修法——
@@ -90,6 +96,8 @@ button.secondary:hover { background: #f0f4ff; }
   color: #86868b;
   min-height: 16px;
 }
+/* 就緒（沒有訊息）時收起整列，有進度 / 錯誤 / 提示文字才出現 */
+.status:empty { display: none; }
 
 /* 未設 API Key 時狀態列可點（開設定頁）：色 + 底線雙通道標示可點 */
 .status.status-cta {
@@ -168,7 +176,7 @@ body.runtime-ios-touch {
    保留 → 可讀性不變),水平 16px 不動(保對齊 grid,CLAUDE.md §1)。iPad popover 會跟著
    內容縮(sized-to-content)→ 一起更緊湊、無副作用。量測(@1.35):iPad YT 629→~498px、
    iPhone active 457→~417px(各 recover 一個 footer 以上)。桌面 / 非觸控走原節奏不受影響。 */
-body.runtime-ios-touch header { padding-top: 5px; padding-bottom: 5px; }
+body.runtime-ios-touch header { padding-top: 3px; padding-bottom: 3px; }
 body.runtime-ios-touch main { padding-top: 6px; padding-bottom: 6px; }
 body.runtime-ios-touch button.primary { padding: 6px; }
 body.runtime-ios-touch button.secondary { margin-top: 4px; padding: 6px; }
@@ -176,7 +184,7 @@ body.runtime-ios-touch .row,
 body.runtime-ios-touch .display-mode-row { margin-top: 4px; }
 body.runtime-ios-touch .cache-row { margin-top: 4px; padding-top: 4px; }
 body.runtime-ios-touch .status { margin-top: 3px; }
-body.runtime-ios-touch footer { padding-top: 5px; padding-bottom: 5px; }
+body.runtime-ios-touch footer { padding-top: 3px; padding-bottom: 3px; }
 
 /* iPad 字體放大（SPEC-PRIVATE §26.10）：大 iPad（12.9"）跟 iPad mini 共用同一個
    popover 尺寸（都 ~420pt），但大螢幕檢視距離較遠 → 字看起來偏小。zoom 是整體
@@ -214,7 +222,7 @@ button.link {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 10px;
+  margin-top: 9px;
   font-size: 13px;
 }
 .display-mode-label {

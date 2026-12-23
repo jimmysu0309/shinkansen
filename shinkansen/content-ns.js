@@ -155,9 +155,9 @@ if (window.__shinkansen_loaded) {
     //   wrapper 時 re-append 用。Map<originalEl, wrapperEl>
     translatedMode: null,
     translationCache: new Map(),
-    // P1 (v1.8.59): 翻譯目標語言。content.js translatePage 開始時從 storage 注入。
-    //   預設 'zh-TW' 維持 v1.8.58 之前行為——content-detect.js isCandidateText 的
-    //   isAlreadyInTarget 檢查在 STATE 尚未 hydrate 前 fallback 到 zh-TW(跳繁中段)。
+    // P1 (v1.8.59): 翻譯目標語言。每次翻譯開始時由 SK.applyTranslateDisplaySettings 寫入；
+    //   頁面載入時先由 SK.hydrateTargetLanguage 寫一次（字幕 / 提示訊息在整頁翻譯跑之前就會讀）。
+    //   這裡的 'zh-TW' 只是 storage 讀回來之前的占位值。
     targetLanguage: 'zh-TW',
     // 注入前 element 的 lang attribute 原值(null = 原本沒設)。譯文注入時把 el lang
     // 設為 targetLanguage 讓瀏覽器選對 CJK 字形變體(避免 zh-TW 頁面下日文譯文用到
@@ -613,10 +613,28 @@ if (window.__shinkansen_loaded) {
   SK.DEFAULT_UNITS_PER_BATCH = 40;
   SK.DEFAULT_CHARS_PER_BATCH = 7000;
   // 目標語言合法清單：鏡像 lib/storage.js TARGET_LANGUAGES（content script 無法 import）。
-  // content.js applyTranslateDisplaySettings 讀它判 settings.targetLanguage 合不合法，不合法退回
-  // 'zh-TW'——新增 target language 時這裡沒跟到，整頁 / Google / 懸停三條路徑全部翻成繁中
+  // SK.resolveTargetLanguage 讀它判 settings.targetLanguage 合不合法，不合法改依瀏覽器語言
+  // 推導——新增 target language 時這裡沒跟到，網頁端會把該語言當成沒設定
   //（CLAUDE.md §20 第 9 項；test/unit/target-languages-mirror.spec.js 鎖兩邊字面相等）
   SK.TARGET_LANGUAGES = ['zh-TW', 'zh-CN', 'en', 'ja', 'ko', 'es', 'fr', 'de'];
+  // storage 裡的 targetLanguage → 實際目標語言。與 lib/storage.js getSettings 同規則：合法值採信，
+  // 沒存過 / 不合法依 navigator.language 推導（i18n 內的 NAV_LANG_RULES 鏡像）。content 端一律走
+  // 這裡，不可自己 fallback 'zh-TW'——使用者沒在選單選過語言時 storage 沒有這把 key，寫死繁中會跟
+  // background 的實際譯文語言不一致（issue #82：lang 標錯、簡中頁被自動轉繁）
+  SK.resolveTargetLanguage = function resolveTargetLanguage(saved) {
+    if (typeof saved === 'string' && SK.TARGET_LANGUAGES.includes(saved)) return saved;
+    return SK.i18n.langFromNavigator((typeof navigator !== 'undefined' && navigator.language) || 'en');
+  };
+  // 頁面載入時把 STATE.targetLanguage 從占位值換成實際值。讀回來之前若已有翻譯流程寫過就不覆蓋
+  SK.hydrateTargetLanguage = async function hydrateTargetLanguage() {
+    const placeholder = SK.STATE.targetLanguage;
+    try {
+      const { targetLanguage } = await browser.storage.sync.get('targetLanguage');
+      if (SK.STATE.targetLanguage === placeholder) {
+        SK.STATE.targetLanguage = SK.resolveTargetLanguage(targetLanguage);
+      }
+    } catch (_) { /* extension context 失效等，維持占位值 */ }
+  };
   SK.DEFAULT_MAX_CONCURRENT = 10;
   SK.DEFAULT_MAX_TOTAL_UNITS = 1000;
   // v1.7.2: batch 0 專用較小 limit;batch 1+ 仍用 DEFAULT_*_PER_BATCH 維持並行吞吐。

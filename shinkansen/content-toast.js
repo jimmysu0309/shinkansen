@@ -241,6 +241,9 @@
   // convertOnly 成功路徑查詢(SK.shouldHideZhConvertToast)。預設 true(不顯示)。
   let hideZhConvertToast = true;
 
+  // 提示訊息語言跟著 STATE.targetLanguage；放在 content-youtube / content-x 之前載入，字幕路徑也讀得到
+  SK.hydrateTargetLanguage();
+
   browser.storage.sync.get(['toastOpacity', 'toastPosition', 'toastAutoHide', 'showProgressToast', 'hideZhConvertToast']).then((s) => {
     applyToastOpacity(s.toastOpacity);
     applyToastPosition(s.toastPosition);

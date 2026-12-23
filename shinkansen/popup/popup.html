@@ -40,9 +40,12 @@
     </div>
 
     <button id="translate-btn" class="primary" data-i18n="popup.action.translate">翻譯本頁</button>
-    <button id="edit-btn" class="secondary" hidden data-i18n="popup.action.editStart">編輯譯文</button>
-    <!-- 送到 Instapaper：只有 instapaperEnabled && 已連結 才由 popup.js 顯示 -->
-    <button id="send-to-instapaper-btn" class="secondary" hidden type="button" data-i18n="popup.action.sendToInstapaper">送到 Instapaper</button>
+    <!-- 次要按鈕同排（省高度，見 popup.css .action-row）；只顯示一顆時該顆撐滿整排 -->
+    <div class="action-row">
+      <button id="edit-btn" class="secondary" hidden data-i18n="popup.action.editStart">編輯譯文</button>
+      <!-- 送到 Instapaper：只有 instapaperEnabled && 已連結 才由 popup.js 顯示 -->
+      <button id="send-to-instapaper-btn" class="secondary" hidden type="button" data-i18n="popup.action.sendToInstapaper">送到 Instapaper</button>
+    </div>
 
     <!-- v1.5.0: 顯示模式切換(單語覆蓋 / 雙語對照) -->
     <div class="display-mode-row">
@@ -139,7 +142,8 @@
       </span>
     </div>
 
-    <div id="status" class="status" data-i18n="popup.status.ready">狀態：就緒</div>
+    <!-- 沒有訊息時不佔高度（popup.css .status:empty）；標籤內不可留空白或換行，否則 :empty 不成立 -->
+    <div id="status" class="status"></div>
   </main>
 
   <footer>

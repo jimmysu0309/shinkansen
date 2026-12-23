@@ -161,7 +161,7 @@
   // 批次 8 C5:改依 target 判斷——原 CJK regex 是 P1 多語擴充前的 zh 假設殘留:
   // target=en 時永遠 false(status 蓋掉已顯示的英文譯文)、ja 源語含漢字時誤判 true
   // (該顯示 status 卻被擋)。target 來源沿用 _shouldSkipBecauseAlreadyInTarget 的
-  // pattern(STATE.targetLanguage,YT 頁未跑過整頁翻譯時 fallback zh-TW)。
+  // pattern(STATE.targetLanguage,頁面載入時由 SK.hydrateTargetLanguage 寫入)。
   function _hasVisibleTargetCaption() {
     const YT = SK.YT;
     const target = SK.STATE?.targetLanguage || 'zh-TW';
@@ -4747,9 +4747,9 @@
     // 解 YT 帳號 auto-translate 偏好套用到全部影片時 Shinkansen 拿到的不是原始 ASR
     // 而是 YT 已翻譯後 zh-Hans 字幕的問題（_chooseBestCaptionTrack 註解詳述）。
     if (config.preferOriginalTrack !== false) {
-      const { targetLanguage = 'zh-TW' } = await browser.storage.sync.get('targetLanguage');
+      const { targetLanguage } = await browser.storage.sync.get('targetLanguage');
       if (_activationStale()) return;
-      const action = await _runCaptionTrackChooser(targetLanguage);
+      const action = await _runCaptionTrackChooser(SK.resolveTargetLanguage(targetLanguage));
       if (_activationStale()) return;
       // skip / switch-to-native:YT 顯示 native target,Shinkansen 沒翻譯工作
       // - 單語:stopYouTubeTranslation 清監聽(target 顯示就是終點)
