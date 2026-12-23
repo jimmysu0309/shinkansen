@@ -4,7 +4,7 @@
 import { browser } from '../lib/compat.js';
 import { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT, DEFAULT_GLOSSARY_PROMPT, DEFAULT_SUBTITLE_SYSTEM_PROMPT, DEFAULT_FORBIDDEN_TERMS, isLegacyDefaultForbiddenTerms, TARGET_LANGUAGES, UI_LANGUAGES, getEffectiveSystemPrompt, getEffectiveSubtitleSystemPrompt, getEffectiveGlossaryPrompt, isPromptUnchangedFromDefault, isPromptUnchangedFromAnyTargetDefault, LOCAL_SETTINGS_KEYS, migrateLargeKeysToLocalIfNeeded, overlayLocalSettings, splitSettingsPatch } from '../lib/storage.js';
 import { formatTokens, formatUSD, formatMoney, parseUserNum, buildUsageCsvFilename, formatYmdHms, resolveDisplayCurrency } from '../lib/format.js';
-import { sanitizeImport as sanitizeImportImpl, importChangesCustomProviderOrigin, mergeImportOverCurrent, isDifferentOrigin, IMPORT_MERGE_KEYS } from './import-sanitize.js';
+import { sanitizeImport as sanitizeImportImpl, importChangesCustomProviderOrigin, mergeImportOverCurrent, isDifferentOrigin, IMPORT_MERGE_KEYS, SETTINGS_SYNC_KEYS, buildSyncSettings, parseSyncSettings } from './import-sanitize.js';
 import { isWorthNotifying, buildUpdateDownloadUrl } from '../lib/update-check.js'; // v1.6.5
 import { IS_MAS_BUILD, IS_IOS_BUILD } from '../lib/distribution.js';
 import { isTouchScreenDevice } from '../lib/platform.js';
@@ -1513,6 +1513,7 @@ function refreshUiLanguageDependents(dictLang) {
   // opacity label / 字幕 prompt hint 是純動態 _t() 計算,applyI18n 不碰
   _renderToastOpacityLabel($('toastOpacity')?.value || 70);
   if (_usageSyncStatus) { renderUsageSyncStatus(); loadUsageData(); } // 狀態列與裝置選單是動態組的字串
+  setSettingsSyncResult('ok', ''); // 上一次操作的結果是舊語言，清掉
   _renderFloatingOpacityLabel($('floatingIconOpacity')?.value || 70);
   updateYtPromptCostHint();
   // 網域術語表清單 / 面板標題的「（路徑範圍）」後綴跟上新語言
@@ -1721,6 +1722,11 @@ async function quiesceAutoSave() {
   if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; }
   _savePending = false;
   while (_saveInFlight) { _savePending = false; await new Promise((r) => setTimeout(r, 20)); }
+}
+// 「存到伺服器」這類要用到最新設定的動作：把剛改、還沒寫入的先存完（跟 quiesceAutoSave 相反，那支是丟掉）
+async function flushAutoSave() {
+  if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; await save(); }
+  while (_saveInFlight) await new Promise((r) => setTimeout(r, 20));
 }
 function markDirty() {
   scheduleAutoSave();
@@ -2125,6 +2131,131 @@ $('import-input').addEventListener('change', async (e) => {
     e.target.value = '';
   }
 });
+
+// ─── 跨裝置設定（存到自架伺服器 / 套用）─────────────────
+// 只在按按鈕時連線。內容的挑選與檢查在 import-sanitize.js，連線在 lib/usage-sync.js
+
+const SETTINGS_SYNC_BACKUP_KEY = 'settingsSyncBackup'; // 套用前的設定，含自訂模型憑證，所以只放 local
+const CP_CREDENTIAL_KEYS = ['customProviderApiKey', 'customProviderHeaders'];
+
+function setSettingsSyncResult(state, text) {
+  const el = $('settings-sync-result');
+  el.hidden = !text;
+  el.dataset.state = state;
+  el.textContent = text;
+}
+
+/** 有沒有連結伺服器、有沒有可以復原的備份 → 顯示哪些按鈕。只讀本機，不連線 */
+async function refreshSettingsSync() {
+  const [res, stored] = await Promise.all([
+    browser.runtime.sendMessage({ type: 'USAGE_SYNC_STATUS' }).catch(() => null),
+    browser.storage.local.get(SETTINGS_SYNC_BACKUP_KEY),
+  ]);
+  const connected = !!res?.status?.connected, hasBackup = !!stored[SETTINGS_SYNC_BACKUP_KEY];
+  $('settings-sync-unlinked').hidden = connected;
+  $('settings-sync-save').hidden = $('settings-sync-apply').hidden = !connected;
+  $('settings-sync-undo').hidden = !hasBackup;
+  $('settings-sync-actions').hidden = !connected && !hasBackup;
+}
+
+async function settingsSyncRequest(type, payload) {
+  const res = await browser.runtime.sendMessage({ type, payload });
+  if (res?.syncError) throw new Error(usageSyncErrorText(res.syncError));
+  if (!res?.ok) throw new Error(res?.error || _t('common.errorUnknown'));
+  return res;
+}
+
+/** 三顆按鈕共用：執行期間鎖住按鈕，fn 回傳成功訊息，回傳空值＝使用者取消 */
+async function runSettingsSync(fn) {
+  const buttons = $('settings-sync-actions').querySelectorAll('button');
+  for (const b of buttons) b.disabled = true;
+  setSettingsSyncResult('loading', _t('options.usageSync.connecting'));
+  try {
+    setSettingsSyncResult('ok', (await fn()) || '');
+  } catch (err) {
+    setSettingsSyncResult('fail', _t('options.settingsSync.failed', { error: err?.message || String(err) }));
+  } finally {
+    for (const b of buttons) b.disabled = false;
+    await refreshSettingsSync();
+  }
+}
+
+/** 目前的值（存在的 key 才會出現在結果裡，復原時才分得出「原本就沒有」） */
+async function snapshotSyncedSettings() {
+  const [sync, local] = await Promise.all([
+    browser.storage.sync.get(SETTINGS_SYNC_KEYS),
+    browser.storage.local.get([...LOCAL_SETTINGS_KEYS, ...CP_CREDENTIAL_KEYS]),
+  ]);
+  return { sync, local };
+}
+
+async function restoreSyncedSettings({ sync, local }) {
+  const missing = (keys, obj) => keys.filter((k) => !(k in obj));
+  await browser.storage.local.set(local);
+  await browser.storage.local.remove(missing([...LOCAL_SETTINGS_KEYS, ...CP_CREDENTIAL_KEYS], local));
+  await browser.storage.sync.remove(missing(SETTINGS_SYNC_KEYS, sync));
+  await browser.storage.sync.set(sync);
+}
+
+$('settings-sync-save').addEventListener('click', () => runSettingsSync(async () => {
+  await flushAutoSave();
+  const { remote } = await settingsSyncRequest('SETTINGS_SYNC_FETCH');
+  // 上次就是這台存的不必問；別台存的要讓使用者知道會蓋掉誰的
+  if (remote.settings && !remote.isOwn
+    && !confirm(_t('options.settingsSync.replaceConfirm', { device: remote.deviceName, time: fmtTime(remote.updatedAt) }))) return '';
+  const saved = await overlayLocalSettings(await browser.storage.sync.get(null));
+  await settingsSyncRequest('SETTINGS_SYNC_SAVE', { settings: buildSyncSettings(saved), baseRevision: remote.revision });
+  return _t('options.settingsSync.saved');
+}));
+
+$('settings-sync-apply').addEventListener('click', () => runSettingsSync(async () => {
+  const { remote } = await settingsSyncRequest('SETTINGS_SYNC_FETCH');
+  if (!remote.settings) throw new Error(_t('options.settingsSync.empty'));
+  const { clean, reset, warnings } = parseSyncSettings(remote.settings, _t, SC);
+  if (!Object.keys(clean).length) throw new Error(_t('options.settingsSync.invalid'));
+  if (!confirm(_t('options.settingsSync.applyConfirm', { device: remote.deviceName, time: fmtTime(remote.updatedAt) }))) return '';
+
+  await flushAutoSave(); // 剛改的也要進備份
+  const before = await snapshotSyncedSettings();
+  const merged = mergeImportOverCurrent(clean, before.sync);
+  // 端點換到別的主機：跟匯入設定檔同一套規則，先問，再清掉只該送往原端點的憑證
+  const fromUrl = before.sync.customProvider?.baseUrl ?? DEFAULT_SETTINGS.customProvider.baseUrl;
+  const endpointChanged = importChangesCustomProviderOrigin(fromUrl, merged);
+  if (endpointChanged && !confirm(_t('options.settingsSync.endpointConfirm', { url: merged.customProvider.baseUrl, from: fromUrl }))) return '';
+  const cpKeyCleared = endpointChanged && CP_CREDENTIAL_KEYS.some((k) => before.local[k]);
+
+  await browser.storage.local.set({ [SETTINGS_SYNC_BACKUP_KEY]: before });
+  try {
+    if (endpointChanged) await browser.storage.local.remove(CP_CREDENTIAL_KEYS);
+    const { syncPart, localPart } = splitSettingsPatch(merged);
+    await browser.storage.local.set(localPart);
+    await browser.storage.sync.set(syncPart);
+    await browser.storage.local.remove(reset.filter((k) => LOCAL_SETTINGS_KEYS.includes(k)));
+    await browser.storage.sync.remove(reset);
+  } catch (err) {
+    // 寫到一半失敗（例如超過同步空間上限）：整份退回，不留下一半新一半舊的設定
+    await restoreSyncedSettings(before);
+    await browser.storage.local.remove(SETTINGS_SYNC_BACKUP_KEY);
+    await load();
+    throw err;
+  }
+  await load();
+  return [
+    _t('options.settingsSync.applied'),
+    warnings.length ? _t('options.settingsSync.skipped', { warnings: warnings.join('\n') }) : '',
+    cpKeyCleared ? _t('options.io.importCpKeyCleared', { url: merged.customProvider.baseUrl }).trim() : '',
+  ].filter(Boolean).join('\n\n');
+}));
+
+$('settings-sync-undo').addEventListener('click', () => runSettingsSync(async () => {
+  const { [SETTINGS_SYNC_BACKUP_KEY]: backup } = await browser.storage.local.get(SETTINGS_SYNC_BACKUP_KEY);
+  if (!backup || !confirm(_t('options.settingsSync.undoConfirm'))) return '';
+  await quiesceAutoSave();
+  await restoreSyncedSettings(backup);
+  await browser.storage.local.remove(SETTINGS_SYNC_BACKUP_KEY);
+  await load();
+  return _t('options.settingsSync.undone');
+}));
 
 // v1.3.16 / v1.5.4: 平台偵測決定快捷鍵設定連結。
 // 用 runtime.getURL('') 的 prefix 精確區分 Chrome / Firefox / Safari，
@@ -3063,6 +3194,9 @@ function usageSyncErrorText(error) {
     AUTH: 'options.usageSync.err.AUTH',
     NOT_USAGE_SERVER: 'options.usageSync.err.NOT_USAGE_SERVER',
     TOO_MANY: 'options.usageSync.err.TOO_MANY',
+    NOT_CONNECTED: 'options.settingsSync.unlinked',
+    NO_SETTINGS: 'options.settingsSync.err.NO_SETTINGS',
+    CONFLICT: 'options.settingsSync.err.CONFLICT',
   };
   // 三顆按鈕只有這顆會跳同意視窗，直接寫出它目前的名稱
   if (error.code === 'CONSENT') return _t('options.usageSync.err.CONSENT', { button: $('usage-sync-connect').textContent });
@@ -3127,6 +3261,7 @@ async function refreshUsageSync(fillForm) {
   try { res = await browser.runtime.sendMessage({ type: 'USAGE_SYNC_STATUS' }); } catch (_) { /* 讀不到就當沒連結 */ }
   if (!res?.ok || !res.status) return;
   _usageSyncStatus = res.status;
+  refreshSettingsSync(); // 剛連結或解除連結，設定分頁的按鈕要跟著變
   if (fillForm) {
     $('usage-sync-url').value = res.status.url;
     $('usage-sync-token').value = '';
@@ -3515,3 +3650,4 @@ $('log-tbody').addEventListener('click', (e) => {
 // ─── 初始化 ──────────────────────────────────────────────
 initUsageDateRange();
 load();
+refreshSettingsSync();

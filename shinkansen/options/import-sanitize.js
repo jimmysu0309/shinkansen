@@ -14,7 +14,7 @@
 // @param {object} [SC]  lib/shortcut-utils.js 的 helper（customShortcuts 消毒用）；
 //   options 頁預設拿 window.__SKShortcuts，node 端 spec 用 createRequire 傳入
 // @returns {{ clean: object, warnings: string[] }}
-import { TARGET_LANGUAGES, UI_LANGUAGES } from '../lib/storage.js';
+import { DEFAULT_SETTINGS, TARGET_LANGUAGES, UI_LANGUAGES } from '../lib/storage.js';
 
 export function sanitizeImport(raw, _t, SC = globalThis.__SKShortcuts) {
   const clean = {};
@@ -466,4 +466,65 @@ export function importChangesCustomProviderOrigin(currentBaseUrl, merged) {
   const nextBaseUrl = merged && merged.customProvider && merged.customProvider.baseUrl;
   if (typeof nextBaseUrl !== 'string') return false; // 合併後仍沒有 baseUrl = 目的地不變（維持預設）
   return isDifferentOrigin(currentBaseUrl, nextBaseUrl);
+}
+
+// ─── 跨裝置設定（存到自架伺服器 / 從伺服器套用）─────────────
+
+// 要帶到其他裝置的設定。DEFAULT_SETTINGS 每個 key 都必須列在這裡或下面那份，
+// 新增設定漏列時 test/unit/settings-sync-payload.spec.js 會 fail
+export const SETTINGS_SYNC_KEYS = [
+  'targetLanguage', 'uiLanguage', 'displayMode', 'displayCurrency', 'translationMarkStyle', 'dualAccentColor',
+  'geminiConfig', 'pricing', 'modelPricingOverrides', 'customProvider', 'translatePresets', 'popupButtonSlot',
+  'glossary', 'fixedGlossary', 'forbiddenTerms',
+  'autoTranslate', 'autoTranslateSlot', 'autoConvertZh', 'domainRules', 'ytSubtitle', 'translateDoc',
+  'hoverTranslateModifier', 'hoverTranslateMode',
+  'maxRetries', 'maxConcurrentBatches', 'maxUnitsPerBatch', 'maxCharsPerBatch', 'maxTranslateUnits', 'partialMode',
+  'toastOpacity', 'toastAutoHide', 'showProgressToast', 'hideZhConvertToast',
+];
+// 留在各裝置：憑證、跟硬體或螢幕有關的、除錯與提示狀態、需要這台自己連結帳號的
+export const SETTINGS_DEVICE_ONLY_KEYS = [
+  'apiKey', 'customShortcuts', 'fourFingerGesture', 'touchGestureFingers',
+  'floatingIcon', 'floatingIconOpacity', 'floatingIconSize', 'floatingIconPos',
+  'debugLog', 'disableUpdateNotice', 'iosPromoDismissed', 'instapaperEnabled', 'instapaperSummaryEnabled',
+];
+
+/**
+ * 這台的設定 → 存到伺服器的內容。每個 SETTINGS_SYNC_KEYS 都會出現，null ＝這台用預設值，
+ * 另一台套用時要清掉自己的；不寫的話對方會留著舊的客製，兩台就不一樣了。
+ * @param {object} saved  storage.sync 全部內容，加上存在 local 的大項設定
+ */
+export function buildSyncSettings(saved) {
+  const out = {};
+  for (const k of SETTINGS_SYNC_KEYS) {
+    // 逐欄合併的子物件要補滿預設值：套用端也是逐欄合併，缺的欄位會留下對方的舊值
+    if (IMPORT_MERGE_KEYS.includes(k)) out[k] = { ...DEFAULT_SETTINGS[k], ...(saved[k] || {}) };
+    else out[k] = saved[k] ?? null;
+  }
+  // 這三欄不在 DEFAULT_SETTINGS（SPEC §8.1），沒寫入時的隱含預設要自己補
+  out.translateDoc = { epubAutoFixSpacing: true, consistencyScan: true, epubParagraphSpacing: false, ...out.translateDoc };
+  // 沒選過目標語言時是依瀏覽器語言推導，另一台推導的結果可能不同
+  out.targetLanguage ??= DEFAULT_SETTINGS.targetLanguage;
+  delete out.customProvider.apiKey;
+  delete out.customProvider.extraHeadersJson;
+  delete out.ytSubtitle.debugToast; // 除錯用，跟 debugLog 一樣留在各裝置
+  return out;
+}
+
+/**
+ * 伺服器上的內容 → 要寫入的與要清掉（回到預設）的 key。不在 SETTINGS_SYNC_KEYS 的一律不採用；
+ * 沒提到的 key（較舊版本存的）維持這台的現值。
+ */
+export function parseSyncSettings(remote, _t, SC) {
+  const present = {}, reset = [];
+  for (const k of SETTINGS_SYNC_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(remote, k)) continue;
+    if (remote[k] === null) reset.push(k);
+    else present[k] = remote[k];
+  }
+  // sanitizeImport 看到這兩項憑證會警告「請自行輸入」；它們本來就不該在裡面，直接丟掉
+  if (present.customProvider && typeof present.customProvider === 'object') {
+    const { apiKey, extraHeadersJson, ...rest } = present.customProvider;
+    present.customProvider = rest;
+  }
+  return { ...sanitizeImport(present, _t, SC), reset };
 }

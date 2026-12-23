@@ -346,7 +346,7 @@ shinkansen/
 │   ├── stream-reuse.js       # streaming 批次 partial-reuse 規劃
 │   ├── logger.js             # 結構化 Log 系統
 │   ├── usage-db.js           # 用量追蹤（IndexedDB）
-│   ├── usage-sync.js         # 跨裝置用量（上傳到使用者自架的伺服器並讀回合併結果）
+│   ├── usage-sync.js         # 跨裝置用量（上傳到使用者自架的伺服器並讀回合併結果；也負責存取伺服器上的設定）
 │   ├── model-pricing.js      # Gemini 模型計價表
 │   ├── font-loader.js        # 譯文 PDF 的 SC / JP / KR 字型「用到才下載」+ SHA-256 驗證（§17.8）
 │   ├── exchange-rate.js      # USD ↔ TWD 匯率抓取 + 快取
@@ -548,7 +548,7 @@ shinkansen/
 - **版本標記**：key `__cacheVersion` → manifest version（v1.8.45 起版本變更**不**清快取，只更新標記）
 - **一次性快取清理旗標**：key `__shinkansen_<版本代號>_…`（例 `__shinkansen_v270_page_subtitle_cache_cleared`）→ `true`，記錄該次 migration 已跑過（§9.3）
 - **累計費用顯示基準點**：key `usageResetAt` → ms epoch。popup「累計費用」的「清除」寫入；popup 只加總此時間點之後的 usage-db 紀錄。usage-db 與此 key 同為裝置本機，不跨裝置同步
-- **跨裝置用量**：`usageSyncConfig`（伺服器網址、token、是否上傳網址標題）、`usageSyncDevice`（裝置 id 與名稱）、`usageSyncStatus`（上次上傳時間與錯誤）——不跨裝置同步、不在匯出範圍（§16.1）
+- **跨裝置用量**：`usageSyncConfig`（伺服器網址、token、是否上傳網址標題）、`usageSyncDevice`（裝置 id 與名稱）、`usageSyncStatus`（上次上傳時間與錯誤）——不跨裝置同步、不在匯出範圍（§16.1）。`settingsSyncBackup`：上次套用伺服器設定前的備份（§16.2）
 - **機密**：`apiKey`（Gemini）、`customProviderApiKey`（自訂 Provider）、`customProviderHeaders`（自訂 Provider 的額外 request headers）、`instapaperToken` / `instapaperTokenSecret`（Instapaper OAuth）——不跨裝置同步、不在匯出範圍
 - **大項設定**：`fixedGlossary`（固定術語表）、`forbiddenTerms`（禁用詞清單）——sync 每個 key 上限 8,192 bytes，術語表百餘條即超限；改存 local 後不跨裝置同步，匯出 / 匯入 JSON 仍包含。舊版寫在 sync 的值於下次讀取設定時自動搬到 local 並從 sync 移除（`lib/storage.js` `LOCAL_SETTINGS_KEYS`）
 - **通知狀態**：`welcomeNotice`（升級歡迎橫幅）、`updateAvailable`（`lib/update-check.js` 寫入的新版資訊）
@@ -760,6 +760,17 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 - **Firefox 的傳輸同意**：Firefox 140 以上按「連結」時會跳出 Firefox 的同意視窗（上網行為），允許後才連線；之後在擴充套件管理頁收回同意就停止上傳，未上傳的留在本機
 - **網址限制**：必須 https，只有本機與區域網路位址可用 http；不跟隨轉址
 - 工具列圖示選單的累計費用仍只計這台裝置
+
+### 16.2 跨裝置設定（選用，手動）
+
+設定頁「跨裝置設定」。連結 §16.1 的伺服器後可用，伺服器要在 `/v1/info` 宣告支援 `settings`；不支援時提示更新伺服器。
+
+- **存到伺服器**：把這台的設定整份存上去，伺服器只保留一份。現有的是別台存的就先確認（顯示裝置名稱與時間）；存的當下剛好有別台也在存，會提示重試，不會蓋掉
+- **套用伺服器的設定**：確認後取代這台的設定，術語表與禁用詞清單也是整份取代、不合併；來源用預設值的項目，這台也回到預設值。內容經過與匯入設定檔相同的欄位驗證；自訂模型端點換到不同 origin 時，同樣先顯示新舊網址確認，並清除自訂模型的 API Key 與自訂 request headers
+- **復原上次套用**：回到套用前的設定，包括被清除的自訂模型憑證。只保留最近一次，存在這台的 `chrome.storage.local`（`settingsSyncBackup`）
+- **只在按按鈕時連線**，沒有自動同步。寫入中途失敗會整份退回
+- **不包含**：API Key、自訂 request headers、自訂快速鍵、觸控手勢、懸浮按鈕、提示位置、除錯開關、更新提示開關、Instapaper 的開關與帳號連結
+- Firefox 的傳輸同意與 §16.1 共用，收回後不能存
 
 ---
 

@@ -467,6 +467,18 @@
       </div>
     </section>
 
+    <section id="settings-sync">
+      <h2 data-i18n="options.settingsSync.heading">跨裝置設定</h2>
+      <p class="muted" data-i18n="options.settingsSync.intro">把這台的設定存到你自己架設的伺服器，再到另一台裝置套用。包含 prompt、術語表、禁用詞與自動翻譯網站；API Key、快速鍵、觸控手勢、懸浮按鈕與 Instapaper 連結留在各裝置</p>
+      <p class="muted" id="settings-sync-unlinked" data-i18n="options.settingsSync.unlinked">要先連結伺服器：到「用量紀錄」分頁最下方，展開「跨裝置用量」</p>
+      <div class="btn-row" id="settings-sync-actions" style="flex-wrap: wrap;" hidden>
+        <button type="button" id="settings-sync-save" class="secondary" data-i18n="options.settingsSync.save">存到伺服器</button>
+        <button type="button" id="settings-sync-apply" class="secondary" data-i18n="options.settingsSync.apply">套用伺服器的設定</button>
+        <button type="button" id="settings-sync-undo" class="secondary" data-i18n="options.settingsSync.undo" hidden>復原上次套用</button>
+      </div>
+      <div id="settings-sync-result" class="api-test-result" role="status" style="white-space: pre-line;" hidden></div>
+    </section>
+
     <section>
       <h2 data-i18n="options.reset.heading">回復預設設定</h2>
       <p class="muted" data-i18n-html="options.reset.intro.html">將所有設定（模型、參數、計價、網域規則、系統提示等）還原為預設值。<strong>API Key 會被保留</strong>，不需要重填。翻譯快取與累計使用統計也不會受影響（請點工具列圖示分別點「清除快取」與「重置統計」處理）</p>

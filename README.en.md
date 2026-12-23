@@ -49,7 +49,7 @@ We stress-tested Shinkansen on the English Wikipedia article for *Taiwan* (nearl
 - **Full-text glossary consistency** (off by default): especially useful for long articles with many proper nouns. Automatically ensures the same name or term is translated consistently throughout. Details in "Glossary consistency" below.
 - **Translation cache + live cost report**: two-layer caching (local cache + Gemini implicit cache). After translation, the toast shows live cache hit rate and actual cost saved. Details in "Translation cache and cost calculation" below.
 - **Usage tracking**: every translation's token count and cost is logged, with charts and CSV export.
-- **Usage across devices** (off by default): combine the usage of several devices on a server you host yourself, and see the total or a single device. Details in "Usage across devices" below.
+- **Usage across devices** (off by default): combine the usage of several devices on a server you host yourself, see the total or a single device, and carry your settings to other devices. Details in "Usage across devices" below.
 - **Edit translations**: after a page is translated, you can directly edit the translated text on the page — handy for cleaning up before printing PDFs or letting Readwise Reader pick it up.
 - **Send to Instapaper**: save the whole translated article to your own Instapaper account via the Instapaper API — what gets saved is the translation you see, not the original. Unlike Instapaper's standard save (which stores the URL and lets the server re-fetch the original article), Shinkansen uploads the translated content directly, so you can re-read the translated version later.
 - **Cross-tab translation continuity**: after triggering translation in tab A, opening a link from A in a new tab B (with Cmd-click on Mac / Ctrl-click on Windows / `target="_blank"` / `window.open`) automatically translates B with the same preset. Multi-level: B opens C, C inherits too.
@@ -295,6 +295,17 @@ Records already on the device are uploaded when you link it. New usage is upload
 
 **What is uploaded**: time, domain, model, token counts, estimated cost and segment count. Full addresses and titles are sent only if you turn that option on. API keys, source text and translations are never uploaded.
 
+### Settings across devices
+
+Once linked to a server, you can also carry your settings from one device to another, for example from Chrome on your computer to Safari on your iPhone. In settings, under "Settings across devices":
+
+1. Press "Save to server" on the device that is set up the way you like
+2. Press "Apply settings from server" on the other device. Its settings are replaced as a whole; press "Undo last apply" to go back
+
+Settings are sent only when you press a button; nothing syncs automatically. Translation engines and models, prompts, glossaries, forbidden terms and auto-translated sites are included. API keys, shortcuts, touch gestures, the floating button and the Instapaper link stay on each device. The server keeps only the latest copy, which you can delete on the server page.
+
+If you are told that the server does not support storing settings yet, update it as described in the [Shinkansen-Usage guide](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md#problems).
+
 If you prefer not to use Cloudflare, you can build your own server from the public [API document](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/docs/API.md).
 
 ## Custom glossary
@@ -305,7 +316,7 @@ The glossary has two layers: "Global" applies to all sites; "Domain-specific" on
 
 The custom glossary takes priority over auto glossary consistency. During translation, glossary instructions are placed at the very end of the system prompt — the position the LLM weights most heavily. After editing the glossary, no need to manually clear the cache; Shinkansen invalidates old entries automatically.
 
-The custom glossary and the blocked-word list are stored locally in your browser (not subject to the browser sync quota of 8KB per item, so hundreds of entries fit) and are not synced across devices; to move them to another device use "Import / Export settings" on the settings page — the backup file includes both lists.
+The custom glossary and the blocked-word list are stored locally in your browser (not subject to the browser sync quota of 8KB per item, so hundreds of entries fit) and are not synced across devices; to move them to another device use "Import / Export settings" or "Settings across devices" on the settings page — both include the two lists.
 
 ## Custom models (OpenAI-compatible endpoints)
 

@@ -85,6 +85,7 @@ async function request(config, path, body) {
     throw new UsageSyncError('NETWORK', err?.message);
   }
   if (res.status === 401 || res.status === 403) throw new UsageSyncError('AUTH');
+  if (res.status === 409) throw new UsageSyncError('CONFLICT', '', 409);
   if (!res.ok) throw new UsageSyncError('SERVER', String(data?.message || `HTTP ${res.status}`).slice(0, 200), res.status);
   if (!data || typeof data !== 'object') throw new UsageSyncError('NOT_USAGE_SERVER');
   return data;
@@ -247,6 +248,40 @@ export async function getSyncStatus() {
     lastSuccessAt: status?.lastSuccessAt || null,
     error: status?.error || null,
   };
+}
+
+// ─── 跨裝置設定 ──────────────────────────────────────────
+// 只負責跟伺服器存取那一份設定；要存哪些、怎麼套用在 options/（import-sanitize.js 與 options.js）
+
+// 每次都重問伺服器支援什麼：連結之後才更新伺服器的人，不必重新連結就能用
+async function settingsConfig() {
+  const config = await getConfig();
+  if (!config) throw new UsageSyncError('NOT_CONNECTED');
+  const info = await fetchInfo(config);
+  if (!Array.isArray(info.features) || !info.features.includes('settings')) throw new UsageSyncError('NO_SETTINGS');
+  return config;
+}
+
+/** 伺服器上存的設定。settings 為 null ＝還沒存過；內容不可信，套用前要過 sanitizeImport */
+export async function fetchSettings() {
+  const data = await request(await settingsConfig(), '/v1/settings');
+  if (!Number.isSafeInteger(data.revision)) throw new UsageSyncError('NOT_USAGE_SERVER');
+  const own = await readLocal(DEVICE_KEY);
+  const stored = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings);
+  return {
+    revision: data.revision,
+    settings: stored ? data.settings : null,
+    updatedAt: Number.isFinite(data.updatedAt) ? data.updatedAt : 0,
+    deviceName: String(data.device?.name || '').slice(0, 64),
+    isOwn: !!own && data.device?.id === own.id,
+  };
+}
+
+/** 整份存上去。baseRevision 是剛才讀到的版本，中間有別台存過就丟 CONFLICT */
+export async function saveSettings({ settings, baseRevision }) {
+  await requireConsent(); // 自動翻譯網站與網域術語表含網域
+  const config = await settingsConfig();
+  await request(config, '/v1/settings', { device: await readLocal(DEVICE_KEY), baseRevision, settings });
 }
 
 // ─── 跨裝置查詢 ──────────────────────────────────────────

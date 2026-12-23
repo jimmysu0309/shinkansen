@@ -113,7 +113,7 @@
   <p class="lang-switch"><a href="privacy-policy.html">繁體中文</a> | <strong>English</strong></p>
 
   <h1>Shinkansen Privacy Policy</h1>
-  <p class="subtitle">Last updated: September 14, 2026</p>
+  <p class="subtitle">Last updated: December 23, 2026</p>
 
   <div class="highlight">
     <strong>TL;DR:</strong> Shinkansen does not collect, store, or transmit any personal data to our servers. All your settings and data live only in your own browser.
@@ -155,6 +155,7 @@
     <h3>Usage Statistics</h3>
     <p>API call counts and token usage are recorded in your local browser's IndexedDB to power the usage charts on the settings page. Unless you turn on "Usage across devices" described below, this data never leaves your browser.</p>
     <p>"Usage across devices" is an optional feature that is off by default: once you enter a usage server that you host (or choose) yourself, Shinkansen uploads usage records to it. The server address, access token and device name are kept in <code>storage.local</code> (not synced across devices, not included in exports). The developer does not run such a server and cannot see this data. On Firefox 140 and later, Firefox also asks for your consent before linking, and you can withdraw it at any time in the add-ons manager.</p>
+    <p>After linking a usage server you can also use "Settings across devices": only when you press "Save to server" does Shinkansen store your translation settings (including prompts, glossaries, the forbidden terms list, the auto-translate sites list and the custom model endpoint address) on that same server, and only when you press "Apply settings from server" does it read them back. API Keys, custom request headers and the Instapaper account link are never included. The settings from before applying are backed up in <code>storage.local</code> on that device so that you can undo.</p>
   </section>
 
   <section>
@@ -192,8 +193,8 @@
       </tr>
       <tr>
         <td>Usage server configured by the user</td>
-        <td>Usage across devices (optional, off by default)</td>
-        <td>The access token of that server, the device name, and the time, domain, model, token counts, estimated cost and segment count of each translation. Full addresses and titles are included only if you turn on "Also upload full addresses and titles". API Keys, source text and translations are not included</td>
+        <td>Usage and settings across devices (optional, off by default)</td>
+        <td>The access token of that server, the device name, and the time, domain, model, token counts, estimated cost and segment count of each translation. Full addresses and titles are included only if you turn on "Also upload full addresses and titles". Pressing "Save to server" also sends your translation settings (prompts, glossaries, forbidden terms, auto-translate sites and so on). API Keys, source text and translations are not included</td>
       </tr>
       <tr>
         <td><code>jimmysu0309.github.io</code></td>

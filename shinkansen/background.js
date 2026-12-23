@@ -1410,6 +1410,23 @@ const messageHandlers = {
       return { status: await usageSync.getSyncStatus() };
     },
   },
+  // 跨裝置設定：設定頁按按鈕才會呼叫，沒有任何自動觸發
+  SETTINGS_SYNC_FETCH: {
+    async: true,
+    handler: async (_payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('SETTINGS_SYNC_FETCH: sender not allowed');
+      try { return { remote: await usageSync.fetchSettings() }; }
+      catch (err) { return { syncError: { code: err.code || 'INTERNAL', message: err.message } }; }
+    },
+  },
+  SETTINGS_SYNC_SAVE: {
+    async: true,
+    handler: async (payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('SETTINGS_SYNC_SAVE: sender not allowed');
+      try { await usageSync.saveSettings(payload || {}); return {}; }
+      catch (err) { return { syncError: { code: err.code || 'INTERNAL', message: err.message } }; }
+    },
+  },
   CLEAR_USAGE: {
     async: true,
     handler: (payload) => {
