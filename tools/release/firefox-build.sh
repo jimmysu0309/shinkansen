@@ -32,6 +32,7 @@
 #   2. unzip -p shinkansen-firefox-<v>.zip manifest.json | jq .
 #   3. 檢查 background 應是 {"scripts": ["background.js"], "type": "module"}
 #   4. 檢查 browser_specific_settings.gecko.strict_min_version 應是 "128.0"
+#   5. 檢查 content_security_policy.extension_pages 應是 "script-src 'self'; object-src 'self';"
 
 set -euo pipefail
 
@@ -64,10 +65,15 @@ cp -r shinkansen/* firefox-build/
 #    - browser_specific_settings.gecko:加上 data_collection_permissions: { required: ["none"], optional: ["browsingActivity"] }
 #      (Firefox 140+ 內建的資料傳輸同意。optional 對應預設關閉的「跨裝置用量」:使用者按「連結」時才請求同意,
 #      用量紀錄含網域,只送到使用者自己填的伺服器。類別要跟 lib/usage-sync.js 的 CONSENT_CATEGORY 一致)
+#    - content_security_policy:Firefox MV3 的預設 CSP 含 upgrade-insecure-requests,會把擴充功能發往
+#      區網主機的 http:// 請求強制升級成 https://(localhost / 127.0.0.1 不受影響),連不到使用者自己架的
+#      Ollama / llama.cpp / 用量伺服器(issue #83)。覆寫成不含該指令的版本,script-src 維持 'self' 沒有放寬。
+#      只改 Firefox:Chrome 與 Safari 的預設 CSP 沒有這條指令
 #    這是唯一的 build transformation。沒有 minify、bundle、transpile。
 jq '.background = {"scripts": ["background.js"], "type": "module"} |
     .browser_specific_settings.gecko.strict_min_version = "128.0" |
-    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"], "optional": ["browsingActivity"]}' \
+    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"], "optional": ["browsingActivity"]} |
+    .content_security_policy = {"extension_pages": "script-src '"'"'self'"'"'; object-src '"'"'self'"'"';"}' \
     shinkansen/manifest.json > firefox-build/manifest.json
 
 # 3. 打包成 ZIP(內容物在 ZIP 根目錄,沒包 firefox-build/ 那層)
@@ -82,4 +88,4 @@ echo ""
 echo "Done: shinkansen-firefox-v${VERSION}.zip"
 echo ""
 echo "Verify manifest:"
-unzip -p "shinkansen-firefox-v${VERSION}.zip" manifest.json | jq '{version, background, browser_specific_settings}'
+unzip -p "shinkansen-firefox-v${VERSION}.zip" manifest.json | jq '{version, background, browser_specific_settings, content_security_policy}'

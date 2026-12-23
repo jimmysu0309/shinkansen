@@ -73,7 +73,7 @@ jobs:
       - name: Build Firefox source ZIP (for AMO submission)
         run: |
           # AMO 對「需要 build step 的 add-on」要求附 source ZIP + 重建說明。
-          # 我們的 build step 是 jq 改 5 行 JSON,屬於 trivial transform,但保險起見附上,
+          # 我們的 build step 是 jq 改 manifest.json 的 4 個 key,屬於 trivial transform,但保險起見附上,
           # 讓 reviewer 跑 firefox-build.sh 就能驗證重建結果與提交的 ZIP 一致。
           # 內容只含 build 必要檔:shinkansen/ + firefox-build.sh + BUILD-FIREFOX.md + LICENSE。
           # 不含 test/ / .github/ / node_modules / docs/(這些是開發 / CI / landing,跟 build 無關)。

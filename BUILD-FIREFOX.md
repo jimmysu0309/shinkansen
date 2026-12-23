@@ -4,8 +4,8 @@ This document explains how to rebuild the submitted Firefox extension ZIP
 (`shinkansen-firefox-vX.Y.Z.zip`) from the accompanying source ZIP
 (`shinkansen-firefox-vX.Y.Z-source.zip`).
 
-The build process is **trivial**: a single `jq` invocation patches 5 lines
-of JSON in `manifest.json`. There is **no** minification, bundling,
+The build process is **trivial**: a single `jq` invocation patches four keys
+in `manifest.json`. There is **no** minification, bundling,
 transpilation, or any other code transformation. All `.js` / `.css` / `.html`
 files in the submitted ZIP are byte-for-byte identical to the source.
 
@@ -95,7 +95,8 @@ The build performs exactly one transformation, applied via `jq`:
 ```bash
 jq '.background = {"scripts": ["background.js"], "type": "module"} |
     .browser_specific_settings.gecko.strict_min_version = "128.0" |
-    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"], "optional": ["browsingActivity"]}' \
+    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"], "optional": ["browsingActivity"]} |
+    .content_security_policy = {"extension_pages": "script-src '"'"'self'"'"'; object-src '"'"'self'"'"';"}' \
     shinkansen/manifest.json > firefox-build/manifest.json
 ```
 
@@ -123,6 +124,15 @@ This:
    estimated cost) uploaded, and only to that server. Consent is checked
    again before every upload, so revoking it in `about:addons` stops the
    uploads. See `shinkansen/lib/usage-sync.js`.
+4. Adds `content_security_policy.extension_pages: "script-src 'self'; object-src 'self';"`.
+   Firefox's default MV3 policy is `script-src 'self'; upgrade-insecure-requests;`.
+   The last directive rewrites `http:` requests to LAN hosts as `https:`, which
+   breaks connections to servers the user runs themselves (Ollama, llama.cpp,
+   or a usage server, which normally speak plain HTTP). The override drops only
+   that directive; `script-src` is not loosened. Plain HTTP is used only when
+   the user explicitly enters an `http://` address. The usage server form also
+   rejects `http://` for hosts outside the local network. All built-in endpoints
+   use HTTPS.
 
 ### Note on `strict_min_version: 128.0` vs `data_collection_permissions: 140+`
 
@@ -158,7 +168,7 @@ All other files (`background.js`, `content-*.js`, `lib/**/*`, `popup/**/*`,
 After running `firefox-build.sh`, verify the patched manifest:
 
 ```bash
-unzip -p shinkansen-firefox-vX.Y.Z.zip manifest.json | jq '{version, background, browser_specific_settings}'
+unzip -p shinkansen-firefox-vX.Y.Z.zip manifest.json | jq '{version, background, browser_specific_settings, content_security_policy}'
 ```
 
 Expected output:
@@ -179,6 +189,9 @@ Expected output:
         "optional": ["browsingActivity"]
       }
     }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
   }
 }
 ```
@@ -231,7 +244,7 @@ For convenience, the typical AMO source submission form answers:
 
 | Question | Answer |
 |---|---|
-| Do you use any tools to compile / minify / process source? | Yes — `jq` only, to patch 5 lines of JSON in `manifest.json`. No JS / CSS / HTML transformation. |
+| Do you use any tools to compile / minify / process source? | Yes — `jq` only, to patch four keys in `manifest.json`. No JS / CSS / HTML transformation. |
 | Are there any third-party libraries? | Yes, all vendored unmodified under `lib/vendor/` (PDF.js, pdf-lib + fontkit, Chart.js, fflate, opencc-js + OpenCC dictionaries, Noto Sans TC font) plus `lib/readability.js` (@mozilla/readability). Noto Sans SC / JP / KR fonts are downloaded at runtime from the project site, not bundled. Versions and licenses: `shinkansen/THIRD-PARTY-NOTICES.md`. |
 | Build environment | bash + jq + zip (any Linux / macOS / WSL) |
 | How to reproduce | `./firefox-build.sh` (see steps above) |
