@@ -4897,8 +4897,6 @@
           scheduleRetry();
         }, BRIDGE_RETRY_MS);
       };
-      queryAndDecide();
-
       // 1 秒後若仍無 XHR → 主動 toggle CC 讓播放器重新抓字幕
       // (noCaptionsConfirmed 在 no-captions branch 已 cancel 此 tick;走到 = 有字幕 / 未決,
       //  讓 forceSubtitleReload 觸發 XHR)
@@ -4933,6 +4931,11 @@
           }
         }
       }, 5000);
+
+      // 必須在 tick1 / tick5 建立之後才查：bridge 的 CustomEvent 來回是同步的，先查的話
+      // 「確認沒字幕」分支執行時兩個 handle 還是 null，clearTimeout 等於沒做——沒字幕的影片
+      // 會照樣點 CC 並每 3s 重試到 60s，片頭廣告期還會把廣告自己的字幕打開（實測 PtuWH7e-LHw）。
+      queryAndDecide();
     }
 
     SK.sendLog('info', 'youtube', 'activated', {
