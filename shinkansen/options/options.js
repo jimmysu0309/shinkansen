@@ -3110,7 +3110,8 @@ function renderUsageSyncStatus() {
   const btn = $('usage-sync-connect');
   btn.dataset.i18n = st.connected ? 'options.usageSync.update' : 'options.usageSync.connect'; // 切介面語言時 applyI18n 才不會改回「連結」
   btn.textContent = _t(btn.dataset.i18n);
-  $('usage-sync-now').hidden = $('usage-sync-disconnect').hidden = !st.connected;
+  $('usage-sync-now').hidden = $('usage-sync-disconnect').hidden = $('usage-sync-page').hidden = !st.connected;
+  if (st.connected) $('usage-sync-page-link').href = st.url; // 已存的網址（正規化過、只會是 http(s)），不是輸入框裡還沒存的
   $('usage-sync-token').placeholder = st.connected ? _t('options.usageSync.tokenKept') : '';
   if (!st.connected) return setUsageSyncResult('ok', '');
   if (st.error) return setUsageSyncResult('fail', _t('options.usageSync.uploadFailed', { error: usageSyncErrorText(st.error), count: st.pending }));
