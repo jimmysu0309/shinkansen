@@ -3031,7 +3031,8 @@ $('usage-export-csv').addEventListener('click', async () => {
 
 // 清除紀錄
 $('usage-clear').addEventListener('click', async () => {
-  if (!confirm(_t('options.usage.clearConfirm'))) return;
+  // 清單含伺服器上的紀錄時，清除後已上傳的仍會列出，要先講明，否則看起來像沒清掉
+  if (!confirm(_t(getUsageDevice() ? 'options.usage.clearConfirmSynced' : 'options.usage.clearConfirm'))) return;
   const res = await browser.runtime.sendMessage({ type: 'CLEAR_USAGE' });
   if (res?.ok) {
     loadUsageData();
