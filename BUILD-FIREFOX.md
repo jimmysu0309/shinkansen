@@ -95,7 +95,7 @@ The build performs exactly one transformation, applied via `jq`:
 ```bash
 jq '.background = {"scripts": ["background.js"], "type": "module"} |
     .browser_specific_settings.gecko.strict_min_version = "128.0" |
-    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"]}' \
+    .browser_specific_settings.gecko.data_collection_permissions = {"required": ["none"], "optional": ["browsingActivity"]}' \
     shinkansen/manifest.json > firefox-build/manifest.json
 ```
 
@@ -106,14 +106,23 @@ This:
 2. Adds `browser_specific_settings.gecko.strict_min_version: "128.0"`
    (the extension uses `content_scripts.world: "MAIN"`, supported in
    Firefox 128+ only).
-3. Adds `browser_specific_settings.gecko.data_collection_permissions: {"required": ["none"]}`
-   (Mozilla's 2025 built-in data-consent rule. Shinkansen does NOT collect
-   any user data — every network request goes directly from the user's
+3. Adds `browser_specific_settings.gecko.data_collection_permissions: {"required": ["none"], "optional": ["browsingActivity"]}`
+   (Mozilla's 2025 built-in data-consent rule. The developer receives
+   no user data — every network request goes directly from the user's
    browser to the third-party endpoint the user chose (Gemini, Google
    Translate, a custom OpenAI-compatible endpoint, Instapaper, GitHub
    release check, exchange rate, on-demand PDF fonts); no
    Shinkansen-controlled server is involved. Full list in the privacy
    policy, section 4.)
+
+   `browsingActivity` covers one optional feature, "Usage across devices",
+   which is off by default. When the user enters the address of a usage
+   server they host themselves and clicks "Link", the options page calls
+   `permissions.request({ data_collection: ["browsingActivity"] })`. Only
+   after consent are usage records (time, domain, model, token counts,
+   estimated cost) uploaded, and only to that server. Consent is checked
+   again before every upload, so revoking it in `about:addons` stops the
+   uploads. See `shinkansen/lib/usage-sync.js`.
 
 ### Note on `strict_min_version: 128.0` vs `data_collection_permissions: 140+`
 
@@ -131,9 +140,10 @@ KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION:
 `content_scripts.world: "MAIN"` (used by `content-youtube-main.js` to
 intercept YouTube's player XHR for caption translation). On Firefox
 128–139 the `data_collection_permissions` key is silently ignored,
-which is harmless because the extension does not collect any data
-anyway. On Firefox 140+ the consent UI will display "no data collected"
-correctly. Lowering `strict_min_version` to 140 would lock out two
+so the built-in prompt is not available there. "Usage across devices"
+stays off until the user fills in the server form, which states what is
+uploaded, and clicks "Link". On Firefox 140+ the built-in prompt is
+shown as well. Lowering `strict_min_version` to 140 would lock out two
 years of Firefox users from a feature that works fine for them; raising
 it would be unnecessarily restrictive.
 
@@ -165,7 +175,8 @@ Expected output:
       "id": "shinkansen@jimmy.zm.su",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": ["none"],
+        "optional": ["browsingActivity"]
       }
     }
   }

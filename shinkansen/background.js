@@ -10,6 +10,7 @@ import { getSettingsCached, setSettings, cleanupLegacySyncKeys, DEFAULT_SUBTITLE
 import { debugLog, getLogs, clearLogs, getPersistedLogs, getAnomalyLogs, clearPersistedLogs } from './lib/logger.js';
 import * as cache from './lib/cache.js';
 import * as usageDB from './lib/usage-db.js'; // v0.86: 用量紀錄 IndexedDB
+import * as usageSync from './lib/usage-sync.js'; // 跨裝置用量（上傳到使用者自架的伺服器，預設不啟用）
 import { getPricingForModel, isExpiredPromoPricing } from './lib/model-pricing.js';  // v1.4.12: preset 依 model 查定價
 import { detectForbiddenTermLeaks } from './lib/forbidden-terms.js'; // v1.5.6
 import { filterEchoPairsForCache } from './lib/system-instruction.js'; // v2.0.52: echo 快取防護（pipeline.writeBatchCache 注入用）
@@ -129,6 +130,13 @@ browser.alarms?.create('exchange-rate-fetch', { periodInMinutes: 60 * 24 });
 _registerAlarm('exchange-rate-fetch', () => {
   refreshExchangeRate().catch(err => debugLog('warn', 'exchange-rate', 'alarm fetch failed', { error: err.message }));
 });
+
+// ─── 跨裝置用量：有新紀錄就排定上傳（沒連結伺服器時 scheduleSync 直接返回）───
+_registerAlarm(usageSync.USAGE_SYNC_ALARM, () => {
+  usageSync.onSyncAlarm().catch(err => debugLog('warn', 'system', 'usage sync alarm failed', { error: err.message }));
+});
+usageDB.setWriteListener(() => { usageSync.scheduleSync().catch(() => {}); });
+usageSync.resumeSync().catch(err => debugLog('warn', 'system', 'usage sync resume failed', { error: err.message }));
 
 // ─── Phase 2（SPEC-PRIVATE §26.12）：iOS host app 設定橋接 ─────────────────
 // iOS Safari 下，host app（WKWebView）寫不進 extension 的 storage。host app 把
@@ -1351,11 +1359,56 @@ const messageHandlers = {
   // 用量分頁一次取齊（records + stats + chart 同一次 cursor；2026-09-14 批次 7 §6.3）
   QUERY_USAGE_PAGE: {
     async: true,
-    handler: async (payload) => usageDB.queryUsagePage(payload || {}),
+    // device：'all' 或裝置 id ＝跨裝置合併結果；沒帶＝只看本機（沒連結伺服器時都走這條）
+    handler: async (payload) => {
+      if (!payload?.device) return usageDB.queryUsagePage(payload || {});
+      const { records, devices, error } = await usageSync.queryDevices(payload);
+      return { ...usageDB.pageFromRecords(records, payload), devices, syncError: error };
+    },
   },
   EXPORT_USAGE_CSV: {
     async: true,
-    handler: async (payload) => ({ csv: await usageDB.exportCSV(payload || {}) }),
+    handler: async (payload) => {
+      if (!payload?.device) return { csv: await usageDB.exportCSV(payload || {}) };
+      const { records, error } = await usageSync.queryDevices(payload);
+      if (error) throw new usageSync.UsageSyncError(error.code, error.message); // 不要匯出一份默默少了其他裝置的檔案
+      return { csv: usageDB.csvFromRecords(records, { withDevice: true }) };
+    },
+  },
+  // ─── 跨裝置用量（lib/usage-sync.js）──────────────────────
+  // 三則會改設定 / 對外連線，只收擴充功能自己的頁面
+  USAGE_SYNC_STATUS: {
+    async: true,
+    handler: async () => ({ status: await usageSync.getSyncStatus() }),
+  },
+  USAGE_SYNC_CONNECT: {
+    async: true,
+    handler: async (payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('USAGE_SYNC_CONNECT: sender not allowed');
+      try {
+        await usageSync.connect(payload || {});
+      } catch (err) {
+        return { syncError: { code: err.code || 'INTERNAL', message: err.message } };
+      }
+      // 第一次上傳可能有很多批，不讓設定頁等；進度由 USAGE_SYNC_STATUS 的 pending 看
+      usageSync.onSyncAlarm();
+      return { status: await usageSync.getSyncStatus() };
+    },
+  },
+  USAGE_SYNC_DISCONNECT: {
+    async: true,
+    handler: async (_payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('USAGE_SYNC_DISCONNECT: sender not allowed');
+      await usageSync.disconnect();
+    },
+  },
+  USAGE_SYNC_NOW: {
+    async: true,
+    handler: async (_payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('USAGE_SYNC_NOW: sender not allowed');
+      await usageSync.syncNow().catch(() => {}); // 錯誤已記進狀態，由下面的 status 帶回
+      return { status: await usageSync.getSyncStatus() };
+    },
   },
   CLEAR_USAGE: {
     async: true,

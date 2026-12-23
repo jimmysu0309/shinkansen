@@ -465,6 +465,13 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   outline: none;
   border-color: #0071e3;
 }
+/* 多了裝置篩選時四段仍要同列：兩個下拉各縮一點，讓出搜尋框的空間 */
+@media (min-width: 481px) {
+  .usage-search-row select:not([hidden]) ~ select:not([hidden]),
+  .usage-search-row select:has(~ select:not([hidden])) { width: 150px; }
+}
+.usage-search-row select[hidden] { display: none; }
+#usage-sync label > small { display: block; margin-top: 4px; }
 /* v1.5.7: 移除 margin-left:auto — 日週月按鈕貼左排，跟下方搜尋同 x 起點 */
 .usage-granularity {
   display: flex;

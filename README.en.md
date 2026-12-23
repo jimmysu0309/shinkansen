@@ -48,7 +48,7 @@ We stress-tested Shinkansen on the English Wikipedia article for *Taiwan* (nearl
 - **Translate opening only**: preview the first few paragraphs before deciding whether to translate the whole article. Saves tokens. Details in "Translate opening only" below.
 - **Full-text glossary consistency** (off by default): especially useful for long articles with many proper nouns. Automatically ensures the same name or term is translated consistently throughout. Details in "Glossary consistency" below.
 - **Translation cache + live cost report**: two-layer caching (local cache + Gemini implicit cache). After translation, the toast shows live cache hit rate and actual cost saved. Details in "Translation cache and cost calculation" below.
-- **Usage tracking**: every translation's token count and cost is logged, with charts and CSV export.
+- **Usage tracking**: every translation's token count and cost is logged, with charts and CSV export. Usage from several devices can optionally be combined on a server you host yourself.
 - **Edit translations**: after a page is translated, you can directly edit the translated text on the page — handy for cleaning up before printing PDFs or letting Readwise Reader pick it up.
 - **Send to Instapaper**: save the whole translated article to your own Instapaper account via the Instapaper API — what gets saved is the translation you see, not the original. Unlike Instapaper's standard save (which stores the URL and lets the server re-fetch the original article), Shinkansen uploads the translated content directly, so you can re-read the translated version later.
 - **Cross-tab translation continuity**: after triggering translation in tab A, opening a link from A in a new tab B (with Cmd-click on Mac / Ctrl-click on Windows / `target="_blank"` / `window.open`) automatically translates B with the same preset. Multi-level: B opens C, C inherits too.
@@ -280,6 +280,8 @@ If every paragraph hits the local cache (e.g., re-translating a page you just tr
 
 Every translation's token usage, cost, and cache hit rate is logged and viewable in the "Usage history" tab in settings. Records are stored locally and cover that device only; if the same API key is used on several devices, the amount shown on any one of them will be lower than your actual bill — check Gemini API Spend for the total.
 
+To see all your devices together, host your own [Shinkansen-Usage](https://github.com/jimmysu0309/Shinkansen-Usage) server (Cloudflare's free plan is enough, or build your own from the public API document), then enter its address and token under "Usage history" → "Usage across devices" on each device. Once linked, choose all devices or a single one. This is off by default. Time, domain, model, token counts and estimated cost are uploaded; full addresses and titles are sent only if you turn that option on, and API keys, source text and translations are never uploaded.
+
 ## Custom glossary
 
 In the "Glossary" tab in settings, you can pin specific source terms to your preferred translations. For example, force "Arrow" to always translate as "艾蘿" instead of "箭頭", or specifically as "乙太翠雀之箭" on DC Comics-related sites.
@@ -357,7 +359,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.8.2 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.8.3 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

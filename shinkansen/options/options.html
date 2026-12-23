@@ -974,7 +974,7 @@
     <!-- ═══ 用量紀錄分頁 ═══ -->
     <div id="tab-usage" class="tab-panel">
 
-      <p class="muted" data-i18n-html="options.usage.intro.html">以下為 Shinkansen 根據模型計價設定估算的用量，僅供參考。紀錄只包含這台裝置；同一把 API Key 若用在多台裝置，這裡的金額會低於實際帳單。實際帳單金額請至 <a href="https://aistudio.google.com/spend" target="_blank" rel="noopener">Gemini API Spend</a> 查詢</p>
+      <p class="muted" data-i18n-html="options.usage.intro.html">以下為 Shinkansen 根據模型計價設定估算的用量，僅供參考。紀錄預設只包含這台裝置；同一把 API Key 若用在多台裝置，這裡的金額會低於實際帳單，可在下方設定「跨裝置用量」合併查看。實際帳單金額請至 <a href="https://aistudio.google.com/spend" target="_blank" rel="noopener">Gemini API Spend</a> 查詢</p>
 
       <div class="usage-controls">
         <label class="usage-date-label">
@@ -1003,7 +1003,11 @@
         <select id="usage-model-filter">
           <option value="" data-i18n="options.usage.modelAll">全部模型</option>
         </select>
+        <!-- 只在連結了支援查詢的伺服器時顯示（options.js renderUsageSync） -->
+        <select id="usage-device-filter" data-i18n-attr-aria-label="options.usageSync.deviceAria" aria-label="裝置" hidden></select>
       </div>
+
+      <p id="usage-sync-warning" class="api-test-result" data-state="fail" role="status" hidden></p>
 
       <div class="usage-summary">
         <div class="summary-card">
@@ -1055,6 +1059,34 @@
         <button id="usage-export-csv" class="secondary" data-i18n="options.usage.exportCsv">匯出 CSV</button>
         <button id="usage-clear" class="secondary" style="color: #ff3b30; border-color: #ff3b30;" data-i18n="options.usage.clear">清除紀錄</button>
       </div>
+
+      <details class="advanced-details" id="usage-sync">
+        <summary data-i18n="options.usageSync.summary">跨裝置用量</summary>
+        <p class="muted" data-i18n-html="options.usageSync.intro.html">把每台裝置的用量上傳到你自己架設的伺服器，就能在這裡一起看。架設方式與 API 規格見 <a href="https://github.com/jimmysu0309/Shinkansen-Usage" target="_blank" rel="noopener">Shinkansen-Usage</a>。會上傳時間、網域、模型、token 數與估算費用；API Key、原文與譯文不會上傳</p>
+        <label>
+          <span data-i18n="options.usageSync.urlLabel">伺服器網址</span>
+          <input type="text" id="usage-sync-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://shinkansen-usage.example.workers.dev">
+        </label>
+        <label>
+          <span data-i18n="options.usageSync.tokenLabel">存取 token</span>
+          <input type="password" id="usage-sync-token" autocomplete="off">
+          <small class="muted" data-i18n="options.usageSync.tokenHint">架設伺服器時自己設定的那組密碼（Cloudflare 上的 USAGE_TOKEN），每台裝置都填同一組。跟翻譯用的 API Key 無關</small>
+        </label>
+        <label>
+          <span data-i18n="options.usageSync.nameLabel">這台裝置的名稱</span>
+          <input type="text" id="usage-sync-name" maxlength="64" autocomplete="off">
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="usage-sync-share-url">
+          <span data-i18n="options.usageSync.shareUrl">同時上傳完整網址與標題</span>
+        </label>
+        <div><div id="usage-sync-result" class="api-test-result" role="status" hidden></div></div>
+        <div class="btn-row" style="margin-top: 12px;">
+          <button type="button" id="usage-sync-connect" class="secondary" data-i18n="options.usageSync.connect">連結</button>
+          <button type="button" id="usage-sync-now" class="secondary" data-i18n="options.usageSync.now" hidden>立即上傳</button>
+          <button type="button" id="usage-sync-disconnect" class="secondary" data-i18n="options.usageSync.disconnect" hidden>解除連結</button>
+        </div>
+      </details>
 
     </div><!-- /tab-usage -->
 

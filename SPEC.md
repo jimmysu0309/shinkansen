@@ -6,7 +6,7 @@
 - 建立日期：2026-04-08
 - 最後更新：2026-11-17（v2.7.0）
 - 目標平台：Chrome / Firefox / Safari（macOS）/ Safari（iOS・iPadOS），四平台共用同一份 source（Manifest V3）
-- 目前 Extension 版本：2.8.2
+- 目前 Extension 版本：2.8.3
 
 ---
 
@@ -31,7 +31,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 ## 2. 功能範圍
 
-### 2.1 已實作（v2.8.2 為止）
+### 2.1 已實作（v2.8.3 為止）
 
 詳細版本歷史見 [`CHANGELOG.md`](CHANGELOG.md)。
 
@@ -55,7 +55,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 | Toast 提示 | ✅ | 進度條 + 計時器；可調透明度與位置；`toastAutoHide` 自動關閉選項 |
 | 懸浮按鈕 | ✅ | 頁面邊緣可拖移「新」icon；短按翻譯、長按選引擎或功能選單；可調透明度與大小；全平台預設開 |
 | 懸停翻譯 | ✅ | 按住修飾鍵、游標停在段落上只翻該段；修飾鍵與雙語 / 單語可選，預設關閉；詳見 §10.2.5 |
-| 用量紀錄 | ✅ | IndexedDB + 折線圖 + CSV 匯出；日期/模型/網域/文字搜尋篩選 |
+| 用量紀錄 | ✅ | IndexedDB + 折線圖 + CSV 匯出；可選擇合併多台裝置（§16.1）；日期/模型/網域/文字搜尋篩選 |
 | Debug 工具 | ✅ | Log buffer 1000 筆 + 持久化 100 筆（跨 SW 重啟）；設定頁 Debug 分頁瀏覽 |
 | Google Docs 支援 | ✅ | 偵測編輯頁自動導向 `/mobilebasic` 閱讀版再翻譯 |
 | 自動語言偵測 | ✅ | 跳過已是目標語言的頁面；target-aware（各 target 跳對應源語言） |
@@ -346,6 +346,7 @@ shinkansen/
 │   ├── stream-reuse.js       # streaming 批次 partial-reuse 規劃
 │   ├── logger.js             # 結構化 Log 系統
 │   ├── usage-db.js           # 用量追蹤（IndexedDB）
+│   ├── usage-sync.js         # 跨裝置用量（上傳到使用者自架的伺服器並讀回合併結果）
 │   ├── model-pricing.js      # Gemini 模型計價表
 │   ├── font-loader.js        # 譯文 PDF 的 SC / JP / KR 字型「用到才下載」+ SHA-256 驗證（§17.8）
 │   ├── exchange-rate.js      # USD ↔ TWD 匯率抓取 + 快取
@@ -547,6 +548,7 @@ shinkansen/
 - **版本標記**：key `__cacheVersion` → manifest version（v1.8.45 起版本變更**不**清快取，只更新標記）
 - **一次性快取清理旗標**：key `__shinkansen_<版本代號>_…`（例 `__shinkansen_v270_page_subtitle_cache_cleared`）→ `true`，記錄該次 migration 已跑過（§9.3）
 - **累計費用顯示基準點**：key `usageResetAt` → ms epoch。popup「累計費用」的「清除」寫入；popup 只加總此時間點之後的 usage-db 紀錄。usage-db 與此 key 同為裝置本機，不跨裝置同步
+- **跨裝置用量**：`usageSyncConfig`（伺服器網址、token、是否上傳網址標題）、`usageSyncDevice`（裝置 id 與名稱）、`usageSyncStatus`（上次上傳時間與錯誤）——不跨裝置同步、不在匯出範圍（§16.1）
 - **機密**：`apiKey`（Gemini）、`customProviderApiKey`（自訂 Provider）、`customProviderHeaders`（自訂 Provider 的額外 request headers）、`instapaperToken` / `instapaperTokenSecret`（Instapaper OAuth）——不跨裝置同步、不在匯出範圍
 - **大項設定**：`fixedGlossary`（固定術語表）、`forbiddenTerms`（禁用詞清單）——sync 每個 key 上限 8,192 bytes，術語表百餘條即超限；改存 local 後不跨裝置同步，匯出 / 匯入 JSON 仍包含。舊版寫在 sync 的值於下次讀取設定時自動搬到 local 並從 sync 移除（`lib/storage.js` `LOCAL_SETTINGS_KEYS`）
 - **通知狀態**：`welcomeNotice`（升級歡迎橫幅）、`updateAvailable`（`lib/update-check.js` 寫入的新版資訊）
@@ -554,7 +556,7 @@ shinkansen/
 
 ### 8.3 同步策略
 
-- `chrome.storage.sync` 自動跨裝置同步設定（不含 API Key，也不含固定術語表 / 禁用詞清單——兩者存 local，§8.2）
+- `chrome.storage.sync` 由瀏覽器在同一帳號的同一種瀏覽器之間同步設定（不含 API Key，也不含固定術語表 / 禁用詞清單——兩者存 local，§8.2）。Safari 有這個 API 但不會跨裝置同步，等同存在本機
 - 翻譯快取與術語表快取只存 local，不同步
 - 設定頁提供匯出/匯入 JSON（API Key 與自訂模型的自訂 request headers 不含在匯出範圍，匯入檔若帶了也不採用），匯入時 `sanitizeImport()` 驗證所有欄位；設定子物件（`geminiConfig` / `pricing` / `domainRules` / `glossary` / `ytSubtitle` / `partialMode` / `customProvider` / `translateDoc`）以「現值 ← 匯入值」逐欄合併，匯入檔沒列到的欄位維持原值（陣列與表格型設定如 `translatePresets`、術語表、禁用詞、自訂快速鍵仍整份取代）；匯入檔把自訂模型 `customProvider.baseUrl` 換到不同 origin（scheme + host + port）時，先跳確認框顯示新舊端點網址，取消則整份匯入不寫入，繼續則既有的自訂模型 API Key 與自訂 request headers 會被清除並提示使用者重新輸入（只改 path 視為同一服務、不跳確認、金鑰保留），避免匯入檔把金鑰或網頁內容導到別的主機
 - 「回復預設設定」保留 Gemini API Key；自訂模型端點會回到預設主機，原端點若在別的主機，自訂模型 API Key 與自訂 request headers 一併清除並提示（原本就在預設主機則保留）
@@ -738,12 +740,26 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 - 設定頁「用量紀錄」分頁：彙總卡片（總費用/token/筆數/最常用模型）、折線圖（日/週/月粒度）、明細表格
 - **金額幣別**：`displayCurrency`（USD / TWD，預設 TWD）的選項只在繁中介面出現；非繁中介面的翻譯完成通知、工具列圖示選單累計、用量紀錄分頁、文件翻譯頁一律以美金顯示，繁中介面照使用者選擇
 - **內建單價的有期限促銷價**：`gemini-3.8-flash` 在 2026-12-31 前以 $0.75 / $3.75 計，2027-01-01 起自動改用 $1.50 / $7.50，設定頁的價格字樣同步切換；使用者在「模型計價」自訂過的單價不受影響
-- **紀錄範圍為單一裝置**：用量存在各裝置本機、不跨裝置同步；同一把 API Key 用在多台裝置時，單一裝置顯示的金額會低於實際帳單，分頁頂端的說明文字有註明並連到 Gemini API Spend
+- **紀錄範圍預設為單一裝置**：用量存在各裝置本機；要合併多台裝置見 §16.1。同一把 API Key 用在多台裝置時，單一裝置顯示的金額會低於實際帳單，分頁頂端的說明文字有註明並連到 Gemini API Spend
 - 支援日期範圍篩選、CSV 匯出、清除——清除有兩種語意：options 的清除真刪紀錄；popup 的「清除」只重設顯示基準點，不刪任何紀錄
 - 費用計算套用 cache 命中折扣後的實付值
 - 字幕翻譯逐批合併成單筆（YouTube / Drive 各自合併不互混）；Google MT 整頁翻譯亦合併
 - 網頁翻譯（Gemini / 自訂模型）每批翻完即寫入，同一頁三分鐘內的批次合併成單筆——關閉分頁或中途離開，已翻完的批次照樣入帳；網頁翻譯紀錄不再有「耗時」值
 - 全部命中本地快取（零 API 呼叫）的翻譯不寫入用量紀錄
+
+### 16.1 跨裝置用量（選用，預設關閉）
+
+使用者在用量分頁填入自己架設的伺服器網址、token 與裝置名稱後，這台裝置的用量會上傳到該伺服器，並可在同一頁查看所有裝置的合併結果。伺服器與公開 API 規格在 [Shinkansen-Usage](https://github.com/jimmysu0309/Shinkansen-Usage)，任何照規格實作的伺服器都能連。
+
+- **沒連結就沒有任何連線**，用量分頁與沒有此功能時相同
+- **上傳內容**：時間、引擎、模型、用途、網域、token 數、估算費用、段落數。「同時上傳完整網址與標題」預設關閉。API Key、原文、譯文不上傳
+- **時機**：有新紀錄後約 1 分鐘在背景上傳；失敗保留在本機，間隔 5 分鐘起逐次加長（最長 6 小時）重試；打開用量分頁或按「立即上傳」會馬上送。第一次連結時既有紀錄全部上傳
+- **裝置篩選**：全部裝置（預設）/ 個別裝置，彙總、折線圖、明細與 CSV 匯出（多一欄裝置）都跟著變。伺服器不支援查詢時不顯示篩選，只上傳
+- **連不上伺服器**：畫面只顯示這台裝置並明確提示；CSV 匯出直接報錯，不輸出缺漏的檔案
+- **清除紀錄**只清這台裝置；已上傳的留在伺服器，到伺服器網頁刪除
+- **Firefox 的傳輸同意**：Firefox 140 以上按「連結」時會跳出 Firefox 的同意視窗（上網行為），允許後才連線；之後在擴充套件管理頁收回同意就停止上傳，未上傳的留在本機
+- **網址限制**：必須 https，只有本機與區域網路位址可用 http；不跟隨轉址
+- 工具列圖示選單的累計費用仍只計這台裝置
 
 ---
 

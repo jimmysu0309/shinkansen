@@ -5,7 +5,7 @@
 // 已被翻譯快取佔用大部分，而 IndexedDB 容量遠大於此。
 
 const DB_NAME = 'shinkansen-usage';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2：加 dirty 索引（跨裝置用量的待上傳標記，lib/usage-sync.js）
 const STORE_NAME = 'translations';
 
 /** 取得或建立 IndexedDB 連線（singleton Promise） */
@@ -21,6 +21,9 @@ function getDB() {
         const store = db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
         store.createIndex('timestamp', 'timestamp', { unique: false });
       }
+      // 只有帶 dirty 欄位的紀錄會進這個索引，沒有待上傳紀錄時查詢是空的、不必掃整張表
+      const store = e.target.transaction.objectStore(STORE_NAME);
+      if (!store.indexNames.contains('dirty')) store.createIndex('dirty', 'dirty', { unique: false });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -50,13 +53,29 @@ function getDB() {
 // abort（儲存空間不足、連線被關）——原本在 onsuccess 就回報成功，呼叫端以為寫進去了，
 // 實際整筆被回滾（用量紀錄無聲消失）。回傳的函式取代 executor 內的 resolve：只記下結果，
 // 等 tx.oncomplete 才真的 resolve；tx.onabort / onerror → reject
-function settleOnTxComplete(tx, resolve, reject) {
+function settleOnTxComplete(tx, resolve, reject, notify = false) {
   let result;
-  tx.oncomplete = () => resolve(result);
+  tx.oncomplete = () => {
+    resolve(result);
+    if (notify) { try { _writeListener?.(); } catch (_) { /* 通知失敗不影響紀錄 */ } }
+  };
   tx.onabort = () => reject(tx.error || new Error('usage-db transaction aborted'));
   tx.onerror = () => reject(tx.error || new Error('usage-db transaction error'));
   return (v) => { result = v; };
 }
+
+// 跨裝置用量（lib/usage-sync.js）用的三個欄位，每次寫入都蓋上：
+//   uid   這筆紀錄的跨裝置識別碼（本機的 id 是各裝置自己的流水號，不能拿來合併）
+//   rev   每次更新 +1，伺服器用它判斷哪一份比較新
+//   dirty 1 = 還沒上傳；上傳成功後移除
+// 沒設定跨裝置用量時只是多三個小欄位，不會有任何連線
+function stamp(record) {
+  return { ...record, uid: record.uid || crypto.randomUUID(), rev: (record.rev || 0) + 1, dirty: 1 };
+}
+
+let _writeListener = null;
+/** 註冊「有紀錄寫入」的通知（background 用來排定上傳） */
+export function setWriteListener(fn) { _writeListener = fn; }
 
 /**
  * 寫入一筆翻譯用量紀錄。
@@ -80,9 +99,9 @@ export async function logTranslation(record) {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject);
+    resolve = settleOnTxComplete(tx, resolve, reject, true);
     const store = tx.objectStore(STORE_NAME);
-    const req = store.add(record);
+    const req = store.add(stamp(record));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -112,7 +131,7 @@ export async function upsertYouTubeUsage(record, mergeWindowMs = 3600000) {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject);
+    resolve = settleOnTxComplete(tx, resolve, reject, true);
     const store = tx.objectStore(STORE_NAME);
     const index = store.index('timestamp');
     // 用 timestamp 索引反向掃視窗內的紀錄，找首個 videoId+model 相符者。
@@ -140,7 +159,7 @@ export async function upsertYouTubeUsage(record, mergeWindowMs = 3600000) {
             title:             record.title || v.title,
             url:               record.url   || v.url,
           };
-          const putReq = cursor.update(merged);
+          const putReq = cursor.update(stamp(merged));
           putReq.onsuccess = () => resolve(v.id);
           putReq.onerror = () => reject(putReq.error);
           return;
@@ -148,7 +167,7 @@ export async function upsertYouTubeUsage(record, mergeWindowMs = 3600000) {
         cursor.continue();
       } else {
         // 視窗內無相符紀錄 → 新建
-        const addReq = store.add(record);
+        const addReq = store.add(stamp(record));
         addReq.onsuccess = () => resolve(addReq.result);
         addReq.onerror = () => reject(addReq.error);
       }
@@ -181,7 +200,7 @@ export async function upsertGoogleUsage(record, mergeWindowMs = 180000) {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject);
+    resolve = settleOnTxComplete(tx, resolve, reject, true);
     const store = tx.objectStore(STORE_NAME);
     const index = store.index('timestamp');
     const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
@@ -201,14 +220,14 @@ export async function upsertGoogleUsage(record, mergeWindowMs = 180000) {
             // title 用最新非空的（首批可能拿到 title，後續批次來自同 URL 也保留）
             title:     record.title || v.title || '',
           };
-          const putReq = cursor.update(merged);
+          const putReq = cursor.update(stamp(merged));
           putReq.onsuccess = () => resolve(v.id);
           putReq.onerror = () => reject(putReq.error);
           return;
         }
         cursor.continue();
       } else {
-        const addReq = store.add(record);
+        const addReq = store.add(stamp(record));
         addReq.onsuccess = () => resolve(addReq.result);
         addReq.onerror = () => reject(addReq.error);
       }
@@ -243,7 +262,7 @@ export async function upsertPageUsage(record, mergeWindowMs = 180000) {
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject);
+    resolve = settleOnTxComplete(tx, resolve, reject, true);
     const store = tx.objectStore(STORE_NAME);
     const index = store.index('timestamp');
     const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
@@ -267,7 +286,7 @@ export async function upsertPageUsage(record, mergeWindowMs = 180000) {
             timestamp:         now,
             title:             record.title || v.title || '',
           };
-          const putReq = cursor.update(merged);
+          const putReq = cursor.update(stamp(merged));
           putReq.onsuccess = () => resolve(v.id);
           putReq.onerror = () => reject(putReq.error);
           return;
@@ -276,7 +295,7 @@ export async function upsertPageUsage(record, mergeWindowMs = 180000) {
       } else if (shouldSkipUsageRecord(record)) {
         resolve(null);
       } else {
-        const addReq = store.add(record);
+        const addReq = store.add(stamp(record));
         addReq.onsuccess = () => resolve(addReq.result);
         addReq.onerror = () => reject(addReq.error);
       }
@@ -403,7 +422,11 @@ export function aggregateRecords(records, { from, to, groupBy = 'day' } = {}) {
  * 就是 getStats / getAggregated 的本體）。
  */
 export async function queryUsagePage({ from, to, groupBy = 'day' } = {}) {
-  const records = await query({ from, to });
+  return pageFromRecords(await query({ from, to }), { from, to, groupBy });
+}
+
+/** 純函式：由紀錄陣列組出用量分頁要的三份資料（本機與跨裝置合併結果共用） */
+export function pageFromRecords(records, { from, to, groupBy = 'day' } = {}) {
   return {
     records,
     stats: statsFromRecords(records),
@@ -415,19 +438,26 @@ export async function queryUsagePage({ from, to, groupBy = 'day' } = {}) {
  * 匯出 CSV 字串。
  */
 export async function exportCSV({ from, to } = {}) {
-  const records = await query({ from, to });
+  return csvFromRecords(await query({ from, to }));
+}
+
+/**
+ * 純函式：紀錄陣列（新到舊）→ CSV 字串。
+ * @param {boolean} [opts.withDevice] 最後多一欄裝置名稱（跨裝置合併結果用）
+ */
+export function csvFromRecords(list, { withDevice = false } = {}) {
   // 按時間正序（CSV 慣例）
-  records.reverse();
-  const header = '時間,網站標題,URL,模型,輸入 tokens,輸出 tokens,計費輸入 tokens,費用（USD）,段落數,本地快取命中,耗時（秒）';
+  const records = [...list].reverse();
+  const header = '時間,網站標題,URL,模型,輸入 tokens,輸出 tokens,計費輸入 tokens,費用（USD）,段落數,本地快取命中,耗時（秒）' + (withDevice ? ',裝置' : '');
   const rows = records.map(r => {
     const time = new Date(r.timestamp).toLocaleString('zh-TW', { hour12: false });
     // CSV 欄位含逗號或引號時需要 escape
-    const title = csvEscape(r.title || '');
+    const title = csvEscape(r.title || r.domain || '');
     const url = csvEscape(r.url || '');
-    const model = r.model || '';
+    const model = csvEscape(r.model || '');
     const duration = r.durationMs ? (r.durationMs / 1000).toFixed(1) : '';
     const cost = r.billedCostUSD ? r.billedCostUSD.toFixed(6) : '0';
-    return `${time},${title},${url},${model},${r.inputTokens || 0},${r.outputTokens || 0},${r.billedInputTokens || 0},${cost},${r.segments || 0},${r.cacheHits || 0},${duration}`;
+    return `${time},${title},${url},${model},${r.inputTokens || 0},${r.outputTokens || 0},${r.billedInputTokens || 0},${cost},${r.segments || 0},${r.cacheHits || 0},${duration}` + (withDevice ? `,${csvEscape(r.deviceName || '')}` : '');
   });
   // 加 BOM 讓 Excel 正確辨識 UTF-8
   return '\uFEFF' + header + '\n' + rows.join('\n');
@@ -475,6 +505,67 @@ export async function clearAll() {
     const req = store.clear();
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
+  });
+}
+
+// ─── 跨裝置用量：待上傳紀錄 ──────────────────────────────
+
+/** 取最多 limit 筆待上傳的紀錄 */
+export async function getDirty(limit) {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).index('dirty').getAll(1, limit);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** 待上傳筆數 */
+export async function countDirty() {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).index('dirty').count();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/**
+ * 上傳成功後清掉 dirty。上傳途中又被合併更新過的（rev 已變）保留 dirty，下一輪再送新的版本。
+ * @param {Array<{id:number, rev:number}>} uploaded
+ */
+export async function markUploaded(uploaded) {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    resolve = settleOnTxComplete(tx, resolve, reject);
+    const store = tx.objectStore(STORE_NAME);
+    for (const { id, rev } of uploaded) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const v = req.result;
+        if (!v || v.rev !== rev) return;
+        delete v.dirty;
+        store.put(v);
+      };
+    }
+  });
+}
+
+/** 全部標成待上傳（剛連上伺服器、換伺服器、或改了要不要上傳網址時）。舊紀錄在這裡補上 uid / rev */
+export async function markAllDirty() {
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    resolve = settleOnTxComplete(tx, resolve, reject);
+    const req = tx.objectStore(STORE_NAME).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const v = cursor.value;
+      cursor.update({ ...v, uid: v.uid || crypto.randomUUID(), rev: v.rev || 1, dirty: 1 });
+      cursor.continue();
+    };
   });
 }
 

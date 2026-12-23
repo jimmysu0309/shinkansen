@@ -153,7 +153,8 @@
 
   <section>
     <h3>Usage Statistics</h3>
-    <p>API call counts and token usage are recorded in your local browser's IndexedDB to power the usage charts on the settings page. This data never leaves your browser.</p>
+    <p>API call counts and token usage are recorded in your local browser's IndexedDB to power the usage charts on the settings page. Unless you turn on "Usage across devices" described below, this data never leaves your browser.</p>
+    <p>"Usage across devices" is an optional feature that is off by default: once you enter a usage server that you host (or choose) yourself, Shinkansen uploads usage records to it. The server address, access token and device name are kept in <code>storage.local</code> (not synced across devices, not included in exports). The developer does not run such a server and cannot see this data. On Firefox 140 and later, Firefox also asks for your consent before linking, and you can withdraw it at any time in the add-ons manager.</p>
   </section>
 
   <section>
@@ -188,6 +189,11 @@
         <td>Endpoint configured by you</td>
         <td>OpenAI-compatible translation (OpenRouter / Ollama / etc.)</td>
         <td>That provider's API Key, the text to be translated, and the translation system prompt</td>
+      </tr>
+      <tr>
+        <td>Usage server configured by the user</td>
+        <td>Usage across devices (optional, off by default)</td>
+        <td>The access token of that server, the device name, and the time, domain, model, token counts, estimated cost and segment count of each translation. Full addresses and titles are included only if you turn on "Also upload full addresses and titles". API Keys, source text and translations are not included</td>
       </tr>
       <tr>
         <td><code>jimmysu0309.github.io</code></td>
