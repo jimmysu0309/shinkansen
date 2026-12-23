@@ -736,6 +736,35 @@
 
   // ─── Content Guard ────────────────────────────────────
 
+  // innerHTML 偏離 baseline 時，先分辨「譯文被蓋掉」與「頁面在更新自己的圖片」（issue #75）。
+  // 圖片載入後頁面常會補寬高、換 src、插拔 loading 佔位，innerHTML 因此不同但譯文完好；
+  // 這時整段寫回會重建所有圖片，圖片重新載入又觸發同樣的改動，變成每秒重建一次的無限循環
+  // （畫面閃動、內容高度跳動）。
+  // 判準只看結構：兩邊都拿掉「媒體節點」與「沒有文字的元素」（BR 保留），剩下的文字與帶文字的
+  // 元素完全相同 = 譯文沒被動過 → 把現況收成新 baseline，不寫 DOM。
+  // 解析放在 <template> 內：內容屬於不執行的文件，不會載入圖片、不會觸發 onload。
+  function guardTextProjection(html) {
+    const tpl = document.createElement('template');
+    // AMO source review: html 來自頁面現有 DOM 或 STATE.translatedHTML 的 innerHTML 字串，
+    // 只在 <template> 的 inert 文件內解析供比對，不會插入頁面。
+    tpl.innerHTML = html;
+    // 倒序 = 子先於父：子節點拿掉後變空的外框，輪到它時一併拿掉
+    for (const n of Array.from(tpl.content.querySelectorAll('*')).reverse()) {
+      if (n.tagName === 'BR') continue;
+      if (SK.isMediaLikeElement(n) || !(n.textContent || '').trim()) n.remove();
+    }
+    tpl.content.normalize();
+    return tpl.innerHTML;
+  }
+  // true = 譯文真的被改掉，呼叫端要寫回 savedHTML；false = 沒偏離，或只是媒體變動（baseline 已更新）
+  function guardNeedsRestore(el, savedHTML) {
+    const current = el.innerHTML;
+    if (current === savedHTML) return false;
+    if (guardTextProjection(current) !== guardTextProjection(savedHTML)) return true;
+    STATE.translatedHTML.set(el, current);
+    return false;
+  }
+
   function runContentGuard() {
     if (!STATE.translated) return;
     // v1.6.10: 分頁隱藏時跳過——使用者看不到的內容無需即時修復,且 sweep
@@ -773,7 +802,6 @@
       const savedHTML = STATE.translatedHTML.get(el);
       if (savedHTML == null) continue; // IO subset 可能含已被 restorePage 清掉的元素
       if (!el.isConnected) continue;
-      if (el.innerHTML === savedHTML) continue;
       // v1.5.5: 編輯模式下使用者正在改譯文，innerHTML 偏離 savedHTML 是預期的，
       // guard 不能覆蓋——否則每秒一次 sweep 會把使用者剛打的字蓋回去。
       if (el.getAttribute('contenteditable') === 'true') continue;
@@ -782,6 +810,9 @@
         const rect = el.getBoundingClientRect();
         if (rect.bottom < -500 || rect.top > window.innerHeight + 500) continue;
       }
+      if (!guardNeedsRestore(el, savedHTML)) continue;
+      // 停損：頁面持續對抗時，同一元素 60 秒內最多寫回 8 次（與 nv 軌同一組上限）
+      if (!guardTryIntervene(htmlGuardInterveneCount, el)) continue;
       // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自己用
       // el.innerHTML 讀出來再存的譯後 DOM 字串),沒有 user input 流入。see BUILD-FIREFOX.md §innerHTML
       el.innerHTML = savedHTML;
@@ -822,12 +853,16 @@
   const NV_GUARD_INTERVENE_MAX = 8;
   const NV_GUARD_INTERVENE_DECAY_MS = 60_000;
   const nvGuardInterveneCount = new WeakMap(); // el → { n, lastT }
+  const htmlGuardInterveneCount = new WeakMap(); // 同上，innerHTML 軌每秒 sweep 用（issue #75）
   function nvGuardTryIntervene(el) {
+    return guardTryIntervene(nvGuardInterveneCount, el);
+  }
+  function guardTryIntervene(counts, el) {
     const now = Date.now();
-    const rec = nvGuardInterveneCount.get(el);
+    const rec = counts.get(el);
     const n = (rec && now - rec.lastT <= NV_GUARD_INTERVENE_DECAY_MS) ? rec.n : 0;
     if (n >= NV_GUARD_INTERVENE_MAX) return false;
-    nvGuardInterveneCount.set(el, { n: n + 1, lastT: now });
+    counts.set(el, { n: n + 1, lastT: now });
     return true;
   }
 
@@ -1048,9 +1083,9 @@
     }
     for (const [el, savedHTML] of STATE.translatedHTML) {
       if (!el.isConnected) continue;
-      if (el.innerHTML === savedHTML) continue;
       // v1.5.5: 與 runContentGuard 對齊——編輯模式 contenteditable 元素不修復
       if (el.getAttribute('contenteditable') === 'true') continue;
+      if (!guardNeedsRestore(el, savedHTML)) continue;
       // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自存),無 user input。
       el.innerHTML = savedHTML;
       restored++;
@@ -1590,11 +1625,11 @@
       const savedHTML = STATE.translatedHTML.get(target);
       if (savedHTML == null) continue;
       if (!target.isConnected) continue;
-      if (target.innerHTML === savedHTML) continue;
       // v1.5.5 對齊 runContentGuard / testRunContentGuard：編輯模式元素不回寫——
       // interaction blackout 只蓋得住「使用者打字引發」的 mutation，第三方 framework
       // 背景 mutation 進到這裡會把使用者編輯內容整段蓋掉
       if (target.getAttribute('contenteditable') === 'true') continue;
+      if (!guardNeedsRestore(target, savedHTML)) continue;
       // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自存),無 user input。
       target.innerHTML = savedHTML;
       _justRestoredAt.set(target, now);

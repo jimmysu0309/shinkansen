@@ -72,6 +72,57 @@
     });
   };
 
+  // 媒體夾在文字中間（文字 → 圖 → 文字）。注入端「保留原媒體節點、譯文塞進最長文字節點」
+  // 的做法只適用媒體在文字前面或後面；夾在中間時譯文會併成一塊，圖全被擠到同一側（issue #75）。
+  // 只有 SVG 圖示時不算：沿用原本保留節點的做法，不為圖示增加送翻標記。
+  SK.hasMediaBetweenText = function hasMediaBetweenText(el) {
+    if (!el || !SK.containsMediaLike(el)) return false;
+    const walker = el.ownerDocument.createTreeWalker(
+      el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          if (n.nodeType === Node.TEXT_NODE) {
+            return (n.nodeValue || '').trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+          if (SK.isSvgElement(n) || SK.HARD_EXCLUDE_TAGS.has(n.tagName)) return NodeFilter.FILTER_REJECT;
+          return SK.isMediaLikeElement(n) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        },
+      });
+    let seenText = false;
+    let mediaAfterText = false;
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeType !== Node.TEXT_NODE) {
+        if (seenText) mediaAfterText = true;
+      } else if (!mediaAfterText) {
+        seenText = true;
+      } else if (!n.parentElement || !SK.isMediaLikeElement(n.parentElement)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 網頁 element 單元送翻前的序列化。replaceInPlace = 譯文會原地取代原文（單語 / 簡繁轉換）。
+  // 媒體夾在文字中間時讓媒體也進佔位符，譯文回來後圖回到原本的位置；放回的是原節點、不是
+  // 複本，頁面腳本掛在圖上的監聽（延遲載入、點擊放大）才不會失效。
+  // 兩種情況維持不送媒體標記：雙語（原文連圖原封不動，譯文區塊不該再多一份圖）、框架管理中的
+  // 元素（走逐文字節點改寫，原圖本來就不動）。
+  SK.serializeElementUnit = function serializeElementUnit(el, opts) {
+    if (opts && opts.replaceInPlace && SK.hasMediaBetweenText(el) && !SK.isFrameworkManaged?.(el)) {
+      return serializeNodeIterable(el.childNodes, {
+        preserveNewlines: shouldPreserveTextNewlines(el),
+        imgAsSlot: true,
+        reuseMedia: true,
+      });
+    }
+    if (!SK.hasPreservableInline(el)) {
+      // innerText 兜底：SVG 等非 HTML 元素沒有 innerText(偵測端已擋，這裡防禦
+      // 其他來源的 unit),undefined.trim() 會讓整批序列化 throw、全頁翻譯失敗
+      return { text: (el.innerText ?? el.textContent ?? '').trim(), slots: [] };
+    }
+    return SK.serializeWithPlaceholders(el);
+  };
+
   // ─── Google Translate 專用序列化 ──────────────────────
   // 只標記 <a> 連結（用【N】/【/N】）與 atomic 元素（用【*N】），
   // 其他 span/b/i/abbr 直接遞迴取文字（不加標記）。
@@ -557,6 +608,7 @@
     let out = '';
     const preserveNewlines = !!(opts && opts.preserveNewlines);
     const imgAsSlot = !!(opts && opts.imgAsSlot);
+    const reuseMedia = !!(opts && opts.reuseMedia);
     const codeAsPaired = !!(opts && opts.codeAsPaired);
     const splitSkip = { node: null, len: 0 };
     function walk(nodeList) {
@@ -662,7 +714,10 @@
           if (imgAsSlot && (child.tagName === 'IMG' || SK.isMediaLikeElement(child)
               || SK.isTextlessMediaWrapper(child))) {
             const idx = slots.length;
-            slots.push({ atomic: true, node: child.cloneNode(true) });
+            // reuseMedia（見 serializeElementUnit）：放回原節點而不是複本
+            slots.push(reuseMedia
+              ? { atomic: true, reuseNode: true, node: child }
+              : { atomic: true, node: child.cloneNode(true) });
             out += PH_OPEN + '*' + idx + PH_CLOSE;
             continue;
           }

@@ -656,12 +656,13 @@
       // v1.2.4: 移除 containsMedia 強制 slots:[] 的早返回。
       // 含媒體元素（如 <img> emoji + <a> 連結）的段落應正常序列化 slots，
       // 讓 LLM 能保留 <a> 佔位符，injection path B 的 fragment 注入已支援此情境。
-      if (!SK.hasPreservableInline(el)) {
-        // innerText 兜底：SVG 等非 HTML 元素沒有 innerText(偵測端已擋，這裡防禦
-        // 其他來源的 unit),undefined.trim() 會讓整批序列化 throw、全頁翻譯失敗
-        return { text: (el.innerText ?? el.textContent ?? '').trim(), slots: [] };
-      }
-      return SK.serializeWithPlaceholders(el);
+      const mode = unit.injectMode || STATE.translatedMode;
+      if (mode !== 'dual') return SK.serializeElementUnit(el, { replaceInPlace: true });
+      const plain = SK.serializeElementUnit(el);
+      // 雙語頁上的簡繁轉換段一律原地取代（見 runZhConvert），序列化要跟單語一致
+      return convertDirection && SK.isConvertibleVariant(plain.text, convertDirection)
+        ? SK.serializeElementUnit(el, { replaceInPlace: true })
+        : plain;
     });
     // ─── 空字串 unit 防護（v1.10.50，協定層通則）──────────────
     // 候選元素序列化後可能是空字串（典型：textContent 全來自 HARD_EXCLUDE 子樹的
