@@ -287,7 +287,7 @@ Shinkansen 有兩層快取機制，各自在不同階段省錢：
 
 同時在電腦、手機或不同瀏覽器使用 Shinkansen 時，可以把每台裝置的用量合在一起，看總共花了多少、哪台裝置花的、用了哪些模型。這個功能預設關閉，需要一台你自己架設的伺服器，資料存在你自己的帳號裡，開發者看不到。
 
-1. **架設伺服器**：照 [Shinkansen-Usage 的說明](https://github.com/jimmysu0309/Shinkansen-Usage#readme) 按按鈕部署到 Cloudflare，免費方案就夠用；也可以把說明裡的一段話貼給 AI 工具，請它幫你架設
+1. **架設伺服器**：最省事的方式是把 [Shinkansen-Usage 說明](https://github.com/jimmysu0309/Shinkansen-Usage#readme)裡的一段話貼給 AI 工具，請它幫你部署到 Cloudflare；也可以照說明自己按按鈕部署。Cloudflare 免費方案就夠用
 2. **連結每台裝置**：在設定頁的「用量紀錄」→「跨裝置用量」填入伺服器網址、token 與裝置名稱，按「連結」。token 是架設時你自己設定的密碼，跟 API Key 無關，每台裝置都填同一組
 3. **查看用量**：連結後，「用量紀錄」可以選「全部裝置」或某一台，總計、圖表、明細與 CSV 匯出都會跟著切換
 

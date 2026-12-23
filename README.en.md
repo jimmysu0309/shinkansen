@@ -287,7 +287,7 @@ To see all your devices together, see "Usage across devices" below.
 
 If you use Shinkansen on a computer, a phone or several browsers, you can combine their usage and see how much you spent in total, on which device and with which models. This is off by default and needs a server you host yourself. The data stays in your own account and the developer cannot see it.
 
-1. **Set up the server**: follow the [Shinkansen-Usage guide](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md) and deploy to Cloudflare with a button; the free plan is enough. You can also paste a short prompt from the guide into an AI tool and let it do the setup
+1. **Set up the server**: the easiest way is to paste a short prompt from the [Shinkansen-Usage guide](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md) into an AI tool and let it deploy to Cloudflare for you. You can also follow the guide and deploy with a button yourself. Cloudflare's free plan is enough
 2. **Link each device**: in settings, open "Usage history" → "Usage across devices", enter the server address, the token and a device name, then press "Link". The token is a password you chose when setting up the server. It is not your API key, and it is the same on every device
 3. **View usage**: once linked, "Usage history" lets you choose all devices or a single one. Totals, chart, records and CSV export follow your choice
 
