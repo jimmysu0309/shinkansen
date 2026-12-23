@@ -10,12 +10,12 @@ The name *Shinkansen* (新幹線, "bullet train") evokes a fast, smooth, frictio
 
 ## Recent major updates
 
+- **Usage across devices** — see what you spend on translation on your computers, phone and browsers in one place. The data is kept on a [Shinkansen-Usage](https://github.com/jimmysu0309/Shinkansen-Usage) server you host yourself; Cloudflare's free plan is enough.
 - **Find & replace in the translation editor** — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.
 - **Custom models connect directly to Anthropic** — set the Base URL to `https://api.anthropic.com/v1` and use a Claude model name as the model ID.
 - **Simplified → Traditional conversion closer to Taiwan usage** — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).
 - **Cheaper re-translation** — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.
 - **X (Twitter) video subtitles** — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X's native captions; muted autoplay videos in the timeline are skipped and cost nothing.
-- **iOS / iPadOS version** is now on the [App Store](https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298) — Safari extension with multi-finger touch translate and the floating button, ready out of the box. iPad and iPhone (in landscape) can also translate documents.
 
 ## Why Shinkansen
 
@@ -48,7 +48,8 @@ We stress-tested Shinkansen on the English Wikipedia article for *Taiwan* (nearl
 - **Translate opening only**: preview the first few paragraphs before deciding whether to translate the whole article. Saves tokens. Details in "Translate opening only" below.
 - **Full-text glossary consistency** (off by default): especially useful for long articles with many proper nouns. Automatically ensures the same name or term is translated consistently throughout. Details in "Glossary consistency" below.
 - **Translation cache + live cost report**: two-layer caching (local cache + Gemini implicit cache). After translation, the toast shows live cache hit rate and actual cost saved. Details in "Translation cache and cost calculation" below.
-- **Usage tracking**: every translation's token count and cost is logged, with charts and CSV export. Usage from several devices can optionally be combined on a server you host yourself.
+- **Usage tracking**: every translation's token count and cost is logged, with charts and CSV export.
+- **Usage across devices** (off by default): combine the usage of several devices on a server you host yourself, and see the total or a single device. Details in "Usage across devices" below.
 - **Edit translations**: after a page is translated, you can directly edit the translated text on the page — handy for cleaning up before printing PDFs or letting Readwise Reader pick it up.
 - **Send to Instapaper**: save the whole translated article to your own Instapaper account via the Instapaper API — what gets saved is the translation you see, not the original. Unlike Instapaper's standard save (which stores the URL and lets the server re-fetch the original article), Shinkansen uploads the translated content directly, so you can re-read the translated version later.
 - **Cross-tab translation continuity**: after triggering translation in tab A, opening a link from A in a new tab B (with Cmd-click on Mac / Ctrl-click on Windows / `target="_blank"` / `window.open`) automatically translates B with the same preset. Multi-level: B opens C, C inherits too.
@@ -280,7 +281,21 @@ If every paragraph hits the local cache (e.g., re-translating a page you just tr
 
 Every translation's token usage, cost, and cache hit rate is logged and viewable in the "Usage history" tab in settings. Records are stored locally and cover that device only; if the same API key is used on several devices, the amount shown on any one of them will be lower than your actual bill — check Gemini API Spend for the total.
 
-To see all your devices together, host your own [Shinkansen-Usage](https://github.com/jimmysu0309/Shinkansen-Usage) server (Cloudflare's free plan is enough, or build your own from the public API document), then enter its address and token under "Usage history" → "Usage across devices" on each device. Once linked, choose all devices or a single one. This is off by default. Time, domain, model, token counts and estimated cost are uploaded; full addresses and titles are sent only if you turn that option on, and API keys, source text and translations are never uploaded.
+To see all your devices together, see "Usage across devices" below.
+
+## Usage across devices
+
+If you use Shinkansen on a computer, a phone or several browsers, you can combine their usage and see how much you spent in total, on which device and with which models. This is off by default and needs a server you host yourself. The data stays in your own account and the developer cannot see it.
+
+1. **Set up the server**: follow the [Shinkansen-Usage guide](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md) and deploy to Cloudflare with a button; the free plan is enough. You can also paste a short prompt from the guide into an AI tool and let it do the setup
+2. **Link each device**: in settings, open "Usage history" → "Usage across devices", enter the server address, the token and a device name, then press "Link". The token is a password you chose when setting up the server. It is not your API key, and it is the same on every device
+3. **View usage**: once linked, "Usage history" lets you choose all devices or a single one. Totals, chart, records and CSV export follow your choice
+
+Records already on the device are uploaded when you link it. New usage is uploaded automatically within about a minute.
+
+**What is uploaded**: time, domain, model, token counts, estimated cost and segment count. Full addresses and titles are sent only if you turn that option on. API keys, source text and translations are never uploaded.
+
+If you prefer not to use Cloudflare, you can build your own server from the public [API document](https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/docs/API.md).
 
 ## Custom glossary
 

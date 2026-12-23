@@ -410,12 +410,12 @@
     <div class="container">
       <h2 data-i18n="recent.heading">近期重大更新</h2>
       <ul class="recent-updates">
+        <li data-i18n="recent.usageSync"><strong>跨裝置用量</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用</li>
         <li data-i18n="recent.findReplace"><strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格</li>
         <li data-i18n="recent.anthropic"><strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可</li>
         <li data-i18n="recent.zhTaiwan"><strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）</li>
         <li data-i18n="recent.cheaper"><strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費</li>
         <li data-i18n="recent.xSubtitle"><strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕</li>
-        <li data-i18n="recent.ios"><strong>iOS / iPadOS 版</strong>正式登陸 <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a>，Safari 擴充功能搭配多指觸控翻譯與懸浮按鈕，開箱即用；iPad 與 iPhone 橫向也能翻譯文件</li>
       </ul>
     </div>
   </section>
@@ -536,7 +536,11 @@
         </div>
         <div class="feature">
           <h3 data-i18n="feature.cost.title">費用透明</h3>
-          <p data-i18n="feature.cost.body">每次翻譯即時顯示花費多少錢，設定頁可回查過去每一筆翻譯紀錄的 token 用量與費用，支援圖表與 CSV 匯出，也可以把多台裝置的用量合併到自己架設的伺服器</p>
+          <p data-i18n="feature.cost.body">每次翻譯即時顯示花費多少錢，設定頁可回查過去每一筆翻譯紀錄的 token 用量與費用，支援圖表與 CSV 匯出</p>
+        </div>
+        <div class="feature">
+          <h3 data-i18n="feature.usageSync.title">跨裝置用量</h3>
+          <p data-i18n="feature.usageSync.body">把多台裝置的用量合併，看總花費或單一裝置的花費。資料存在你自己架設的伺服器，開發者看不到；預設關閉，可一鍵部署到 Cloudflare 或請 AI 代勞，見<a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme" style="color:#2563eb;">架設說明</a></p>
         </div>
         <div class="feature">
           <h3 data-i18n="feature.engines.title">三翻譯引擎</h3>
@@ -627,12 +631,12 @@
           'hero.sub': '開放原始碼 · <a href="https://github.com/jimmysu0309/shinkansen#readme">使用說明</a> · <a href="release-notes.html">更新紀錄</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': '近期重大更新',
+          'recent.usageSync': '<strong>跨裝置用量</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用',
           'recent.findReplace': '<strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格',
           'recent.anthropic': '<strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可',
           'recent.zhTaiwan': '<strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）',
           'recent.cheaper': '<strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費',
           'recent.xSubtitle': '<strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕',
-          'recent.ios': '<strong>iOS / iPadOS 版</strong>正式登陸 <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a>，Safari 擴充功能搭配多指觸控翻譯與懸浮按鈕，開箱即用；iPad 與 iPhone 橫向也能翻譯文件',
 
           'privacy.heading': '為什麼做 Shinkansen？',
           'privacy.intro1': '既有的沈浸式網頁翻譯工具會把你瀏覽的每一頁內容傳到第三方伺服器——無論你讀了什麼文章、看了什麼信件，全部都可能被看光',
@@ -685,7 +689,9 @@
           'feature.cache.title': '翻譯快取',
           'feature.cache.body': '翻過的段落自動快取，同一頁再開不花錢',
           'feature.cost.title': '費用透明',
-          'feature.cost.body': '每次翻譯即時顯示花費多少錢，設定頁可回查過去每一筆翻譯紀錄的 token 用量與費用，支援圖表與 CSV 匯出，也可以把多台裝置的用量合併到自己架設的伺服器',
+          'feature.cost.body': '每次翻譯即時顯示花費多少錢，設定頁可回查過去每一筆翻譯紀錄的 token 用量與費用，支援圖表與 CSV 匯出',
+          'feature.usageSync.title': '跨裝置用量',
+          'feature.usageSync.body': '把多台裝置的用量合併，看總花費或單一裝置的花費。資料存在你自己架設的伺服器，開發者看不到；預設關閉，可一鍵部署到 Cloudflare 或請 AI 代勞，見<a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme" style="color:#2563eb;">架設說明</a>',
           'feature.engines.title': '三翻譯引擎',
           'feature.engines.body': 'Gemini + Google Translate + <strong>自訂模型</strong>（OpenAI 相容端點，API 格式可選 Chat Completions 或 Responses，可接 OpenRouter / Together / Ollama 本機等百種模型，也能直連 Anthropic）並存，依場景自由切換',
           'feature.zhconvert.title': '簡繁互轉完全免費',
@@ -728,12 +734,12 @@
           'hero.sub': 'Open source · <a href="https://github.com/jimmysu0309/shinkansen#readme">Documentation</a> · <a href="release-notes.en.html">Release notes</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': 'Recent major updates',
+          'recent.usageSync': '<strong>Usage across devices</strong> — see what you spend on translation on your computers, phone and browsers in one place. The data is kept on a <a href="https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md">Shinkansen-Usage</a> server you host yourself; Cloudflare\'s free plan is enough.',
           'recent.findReplace': '<strong>Find &amp; replace in the translation editor</strong> — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.',
           'recent.anthropic': '<strong>Custom models connect directly to Anthropic</strong> — set the Base URL to <code>https://api.anthropic.com/v1</code> and use a Claude model name as the model ID.',
           'recent.zhTaiwan': '<strong>Simplified → Traditional conversion closer to Taiwan usage</strong> — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).',
           'recent.cheaper': '<strong>Cheaper re-translation</strong> — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.',
           'recent.xSubtitle': '<strong>X (Twitter) video subtitles</strong> — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X\'s native captions.',
-          'recent.ios': '<strong>iOS / iPadOS version</strong> is now on the <a href="https://apps.apple.com/tw/app/shinkansen-web-translator/id6776958298">App Store</a> — Safari extension with multi-finger touch translate and the floating button, ready out of the box. iPad and iPhone (in landscape) can also translate documents.',
 
           'privacy.heading': 'Why Shinkansen?',
           'privacy.intro1': 'Existing immersive web-translation tools forward every page you read to a third-party server — every article, every email, all of it potentially visible to someone else.',
@@ -786,7 +792,9 @@
           'feature.cache.title': 'Translation cache',
           'feature.cache.body': 'Already-translated paragraphs are cached automatically — re-opening the same page costs nothing.',
           'feature.cost.title': 'Transparent pricing',
-          'feature.cost.body': 'Cost is shown live during translation. The settings page tracks token usage and cost for every past run, with charts and CSV export. Usage from several devices can be combined on a server you host yourself.',
+          'feature.cost.body': 'Cost is shown live during translation. The settings page tracks token usage and cost for every past run, with charts and CSV export.',
+          'feature.usageSync.title': 'Usage across devices',
+          'feature.usageSync.body': 'Combine the usage of several devices and see the total or a single one. The data stays on a server you host yourself, where the developer cannot see it. Off by default. Deploy to Cloudflare with a button or let an AI do it: <a href="https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md" style="color:#2563eb;">setup guide</a>.',
           'feature.engines.title': 'Three translation engines',
           'feature.engines.body': 'Gemini + Google Translate + <strong>custom models</strong> (any OpenAI-compatible endpoint, Chat Completions or Responses format — OpenRouter / Together / local Ollama, etc., or Anthropic directly) coexist. Switch freely depending on context.',
           'feature.zhconvert.title': 'Free Chinese variant conversion',
