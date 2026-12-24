@@ -519,10 +519,120 @@ async function clearTranslatedBadge(tabId) {
   }
 }
 
+// v1.5.4（sticky 與紅點的逐 frame 記錄共用）: storage.session 是 Chrome 102+ / Firefox 129+ 才有的 in-memory storage。
+// 舊版 Firefox（< 129）沒有此 API → fallback 到 storage.local（會 disk-persist，
+// 但 onCreated/onRemoved listener 會自動同步，stale 資料風險可接受）。
+// Chrome 端 storage.session 一定存在 → 行為跟修改前完全一致，效能 0 影響。
+const _stickyStorage = (browser.storage && browser.storage.session) ?? browser.storage.local;
+
+// ─── 紅點（badge）的逐 frame 記錄 ──────────────────────────────────────
+// 紅點是「分頁層級」的事實：這個分頁裡有沒有任何 frame 顯示著譯文。content script 以
+// all_frames 注入後每個 frame 各自送 SET_BADGE_TRANSLATED / CLEAR_BADGE，若只看 tabId，
+// 任何一個 frame 的 CLEAR（晚載 iframe 的初始化、沒有內容的 iframe 收到廣播、iframe 內換頁）
+// 都會把頂層已翻譯的紅點清掉。這裡記下「哪些 frame 目前亮著」，紅點 = 集合非空：
+//   - SET：把送出的 frame 加進集合
+//   - CLEAR：只移除送出的 frame；集合空了才真的清紅點
+//   - CLEAR 帶 reset（頂層文件初始化＝整頁換新，舊的子 frame 全數不存在）：整個分頁歸零
+// 與 sticky 同樣存 storage.session，service worker 休眠重啟後不遺失（遺失的話 iframe 的
+// CLEAR 會看到空集合而誤清頂層紅點）。
+const translatedFrames = new Map(); // tabId → Set<frameId>
+let _badgeFramesHydratingPromise = null;
+
+function hydrateBadgeFrames() {
+  if (_badgeFramesHydratingPromise) return _badgeFramesHydratingPromise;
+  _badgeFramesHydratingPromise = (async () => {
+    try {
+      const { translatedFrames: saved } = await _stickyStorage.get('translatedFrames');
+      if (saved && typeof saved === 'object') {
+        for (const [tabId, frames] of Object.entries(saved)) {
+          if (Array.isArray(frames) && frames.length > 0) translatedFrames.set(Number(tabId), new Set(frames));
+        }
+      }
+    } catch (err) {
+      debugLog('warn', 'system', 'hydrateBadgeFrames failed', { error: err.message });
+    }
+  })();
+  return _badgeFramesHydratingPromise;
+}
+
+async function persistBadgeFrames() {
+  try {
+    const obj = {};
+    translatedFrames.forEach((frames, tabId) => { obj[tabId] = [...frames]; });
+    await _stickyStorage.set({ translatedFrames: obj });
+  } catch (err) {
+    debugLog('warn', 'system', 'persistBadgeFrames failed', { error: err.message });
+  }
+}
+
+// 已經不存在的 frame（翻譯後被頁面移除的 iframe，來不及送 CLEAR）從集合剔除，
+// 否則頂層還原後紅點會被一個不存在的 frame 永久撐著。API 不可用時保留原集合
+async function pruneGoneFrames(tabId, frames) {
+  if (!browser.webNavigation?.getAllFrames) return;
+  try {
+    const live = await browser.webNavigation.getAllFrames({ tabId });
+    if (!Array.isArray(live)) return;
+    const liveIds = new Set(live.map((f) => f.frameId));
+    for (const id of [...frames]) if (!liveIds.has(id)) frames.delete(id);
+  } catch (_) { /* 分頁已關等，保留原集合 */ }
+}
+
+// SET / CLEAR 依到達順序逐筆處理：兩者內部都有數個 await（storage、action API），
+// 同一個 frame「開始翻譯 SET → 沒有內容 CLEAR」相隔只有幾 ms，交錯執行會讓先到的 SET
+// 最後才畫紅點，留下集合已空卻亮著的紅點
+let _badgeQueue = Promise.resolve();
+function enqueueBadgeOp(fn) {
+  const p = _badgeQueue.then(fn, fn);
+  _badgeQueue = p.catch(() => {});
+  return p;
+}
+const markFrameTranslated = (sender) => enqueueBadgeOp(() => _markFrameTranslated(sender));
+const unmarkFrameTranslated = (sender, opts) => enqueueBadgeOp(() => _unmarkFrameTranslated(sender, opts));
+
+async function _markFrameTranslated(sender) {
+  const tabId = sender?.tab?.id;
+  if (tabId == null) return;
+  await hydrateBadgeFrames();
+  let frames = translatedFrames.get(tabId);
+  if (!frames) { frames = new Set(); translatedFrames.set(tabId, frames); }
+  frames.add(sender.frameId || 0);
+  await persistBadgeFrames();
+  await setTranslatedBadge(tabId);
+}
+
+async function _unmarkFrameTranslated(sender, { reset = false } = {}) {
+  const tabId = sender?.tab?.id;
+  if (tabId == null) return;
+  await hydrateBadgeFrames();
+  const frameId = sender.frameId || 0;
+  const frames = translatedFrames.get(tabId);
+  if (reset && frameId === 0) {
+    if (frames) { translatedFrames.delete(tabId); await persistBadgeFrames(); }
+    await clearTranslatedBadge(tabId);
+    return;
+  }
+  if (frames) {
+    frames.delete(frameId);
+    if (frames.size > 0) await pruneGoneFrames(tabId, frames);
+    if (frames.size === 0) translatedFrames.delete(tabId);
+    await persistBadgeFrames();
+  }
+  if (!translatedFrames.has(tabId)) await clearTranslatedBadge(tabId);
+}
+
+function forgetBadgeFrames(tabId) {
+  return enqueueBadgeOp(async () => {
+    await hydrateBadgeFrames();
+    if (!translatedFrames.delete(tabId)) return;
+    await persistBadgeFrames();
+  });
+}
+
 // 分頁重新導航時自動清掉 badge(SPA 同站導航除外，需依賴 content.js 重新通知）
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' && changeInfo.url) {
     clearTranslatedBadge(tabId);
+    forgetBadgeFrames(tabId).catch(() => {});
   }
 });
 
@@ -543,14 +653,20 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 // 只 fire 在 target=_blank / middle-click / Cmd+click / window.open，不 fire 在
 // Cmd+T → 打網址 / bookmark / 外部 app / 程式化 tabs.create，剛好對應 v1.4.11 的設計意圖。
 
+// 對分頁的所有 frame 廣播 TRANSLATE_PRESET（tabs.sendMessage 不帶 frameId = 全 frame）。
+// 瀏覽器層快速鍵、iOS 多指手勢、頁面內入口（BROADCAST_PRESET）共用這一條派送。回傳是否送出
+// nonce：頁面內入口帶來的識別碼，原樣帶回，讓發起的 frame 認出自己已先處理過的那一次
+function broadcastPreset(tabId, slot, force = false, nonce = null) {
+  if (tabId == null) return false;
+  const payload = force ? { slot, force: true } : { slot };
+  if (typeof nonce === 'string' && nonce) payload.nonce = nonce;
+  browser.tabs.sendMessage(tabId, { type: 'TRANSLATE_PRESET', payload }).catch(() => {});
+  return true;
+}
+
 const stickyTabs = new Map(); // tabId → slot (number)
 let _stickyHydratingPromise = null;
 
-// v1.5.4: storage.session 是 Chrome 102+ / Firefox 129+ 才有的 in-memory storage。
-// 舊版 Firefox（< 129）沒有此 API → fallback 到 storage.local（會 disk-persist，
-// 但 onCreated/onRemoved listener 會自動同步，stale 資料風險可接受）。
-// Chrome 端 storage.session 一定存在 → 行為跟修改前完全一致，效能 0 影響。
-const _stickyStorage = (browser.storage && browser.storage.session) ?? browser.storage.local;
 
 // v1.6.19: 用 promise lock 取代 boolean flag——舊版在 `_stickyHydrated = true`
 // 與 `await storage.get` 之間第二個 caller 直接 return，但 Map 還空，結果
@@ -609,6 +725,7 @@ browser.tabs.onRemoved.addListener(async (tabId) => {
   // storage 內的 entry 清不掉（Firefox storage.local fallback 時 entry 跨重啟持久，
   // 重啟後 tab ID 重配可能對到無關新 tab → 誤觸發自動翻譯）。
   await hydrateStickyTabs();
+  forgetBadgeFrames(tabId).catch(() => {});
   if (!stickyTabs.has(tabId)) return;
   stickyTabs.delete(tabId);
   await persistStickyTabs();
@@ -1168,11 +1285,23 @@ const messageHandlers = {
   },
   SET_BADGE_TRANSLATED: {
     async: true,
-    handler: (_, sender) => setTranslatedBadge(sender?.tab?.id),
+    handler: (_, sender) => markFrameTranslated(sender),
   },
+  // payload.reset（頂層文件初始化時帶）：整個分頁歸零；其餘只移除送出的那個 frame
   CLEAR_BADGE: {
     async: true,
-    handler: (_, sender) => clearTranslatedBadge(sender?.tab?.id),
+    handler: (payload, sender) => unmarkFrameTranslated(sender, { reset: payload?.reset === true }),
+  },
+  // 頁面內的觸發入口（自訂快速鍵、懸浮按鈕）→ 轉成與瀏覽器層快速鍵 / 工具列選單同一條
+  // 全 frame 廣播。這些入口若直接呼叫自己那個 frame 的翻譯函式，只有一個 frame 會動，
+  // 之後再用廣播入口時各 frame 的翻譯 / 還原狀態就錯開了。force 見 content.js handleTranslatePreset
+  BROADCAST_PRESET: {
+    async: false,
+    handler: (payload, sender) => {
+      const slot = Number(payload?.slot);
+      if (!Number.isInteger(slot) || slot < 1) throw new Error('invalid slot');
+      if (!broadcastPreset(sender?.tab?.id, slot, payload?.force === true, payload?.nonce)) throw new Error('no tab id');
+    },
   },
   // iOS 四指 tap（content-touch.js）→ 轉發 TRANSLATE_PRESET slot 2（主要預設），
   // 跟 commands onCommand 的 Alt+S（translate-preset-0 → slot 2）完全同一條派送
@@ -1181,9 +1310,7 @@ const messageHandlers = {
   FOUR_FINGER_TAP: {
     async: false,
     handler: (_, sender) => {
-      const tabId = sender?.tab?.id;
-      if (tabId == null) return;
-      browser.tabs.sendMessage(tabId, { type: 'TRANSLATE_PRESET', payload: { slot: 2 } }).catch(() => {});
+      broadcastPreset(sender?.tab?.id, 2);
     },
   },
   // iOS 四指長按（content-touch.js）→ 轉發 TRANSLATE_PRESET slot 1（次要預設，預設
@@ -1191,9 +1318,7 @@ const messageHandlers = {
   FOUR_FINGER_LONGPRESS: {
     async: false,
     handler: (_, sender) => {
-      const tabId = sender?.tab?.id;
-      if (tabId == null) return;
-      browser.tabs.sendMessage(tabId, { type: 'TRANSLATE_PRESET', payload: { slot: 1 } }).catch(() => {});
+      broadcastPreset(sender?.tab?.id, 1);
     },
   },
   // 載入時尺寸不足被擋下的 iframe 長大了（content-ns.js _sk_watchFrameUntilEligible）→ 對該 frame
@@ -2575,8 +2700,8 @@ browser.commands.onCommand.addListener(async (command) => {
   // content script listening,sendMessage 會 reject:
   //   "Could not establish connection. Receiving end does not exist."
   // 這是預期情境（使用者可能不小心按到快速鍵），靜默吞掉即可，不讓它冒成
-  // uncaught promise rejection 污染 background.js 的錯誤面板。
-  browser.tabs.sendMessage(tab.id, { type: 'TRANSLATE_PRESET', payload: { slot } }).catch(() => {});
+  // uncaught promise rejection 污染 background.js 的錯誤面板（broadcastPreset 內已吞）。
+  broadcastPreset(tab.id, slot);
 });
 
 // 「送到 Instapaper」摘要固定走 Gemini Flash Lite(最便宜),與使用者主翻譯引擎無關

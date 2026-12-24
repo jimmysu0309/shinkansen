@@ -1574,8 +1574,12 @@
       // SPA 頁 document_idle 時常還沒渲染,collect=0 是常態,每次 refresh 跳
       // 「沒有可翻譯的內容」error toast 會變成噪音(LetterFeed 英文頁實測回報)。
       // 手動翻譯維持跳 toast(使用者主動操作需要回饋)
-      if (!convertOnly) {
+      // iframe 內收不到段落同樣靜默：整頁翻譯是對所有 frame 廣播的，沒有文字的 iframe
+      // 不該各自跳一則錯誤（使用者看到的是「翻譯成功，角落卻冒出沒有內容」）
+      if (!convertOnly && SK.isTopFrame) {
         SK.showToast('error', SK.t('toast.noContent'), { autoHideMs: 3000 });
+      } else if (!convertOnly) {
+        SK.sendLog('info', 'translate', 'no units in sub-frame, silent exit');
       } else {
         SK.sendLog('info', 'translate', 'convertOnly: no units at collect (page not rendered yet?), silent exit');
       }
@@ -2066,8 +2070,7 @@
   // `isPageTranslated()` = true 而 `STATE.translated` = false（v1.10.57 要消滅的殭屍態）；
   // 殘留 data-shinkansen-dual-source 讓下一輪 injectDual 對這些段落早退。收斂成單一
   // 函式雙路徑共用。回傳 skip 掉的 detached 數供 caller log。
-  // SPA reset（content-spa.js:resetForSpaNavigation）另有 badge / toast
-  // 生命週期差異，維持獨立實作不抽進來。
+  // SPA reset（content-spa.js:resetForSpaNavigation）也經 resetPageState 走這一份。
   function restoreInjectedDom() {
     // dual wrapper（同時清原段落的 data-shinkansen-dual-source attribute）。
     // 混合模式（single 全局 + framework-managed 段走 dual）下 translationCache 有項
@@ -2127,21 +2130,52 @@
     return detached;
   }
 
-  // v1.8.14: abort 路徑共用的「還原 + clear + translated=false」。
-  // Gemini abort(L840)+ Google abort(L1219）兩處原本各自寫一份。
-  function restoreOriginalHTMLAndReset() {
-    // v1.10.46（批次 2-4）：還原時 abort in-flight 的 rescan 批次（同 restorePage）
+  // 「把頁面交回原文」的單一實作。還原（restorePage）、取消翻譯（restoreOriginalHTMLAndReset）、
+  // SPA 換頁（content-spa.js resetForSpaNavigation）三個入口原本各寫一份、各自重置不同子集，
+  // 改一處另外兩處不會跟：取消翻譯那份曾經不停 rescan / SPA observer、不結束編輯模式、
+  // 不清延續翻譯（sticky），頁面已是原文，之後站內導航與新開分頁卻仍自動翻譯。
+  // 三個入口現在只傳「這次要保留什麼」：
+  //   - keepSticky：保留延續翻譯。SPA 換頁（續翻要用）與「不是使用者主動放棄」的取消保留；
+  //     使用者主動還原 / 取消一律清掉並通知 background
+  //   - keepContext：保留 translatedBy / translationContext / translatedMode / 節省模式旗標 /
+  //     術語對照裁剪狀態。SPA 換頁保留（續翻沿用同一組設定）
+  // 停掉的東西（rescan 計時與進行中批次、SPA observer 與 Content Guard、編輯模式）三條都一樣：
+  // 頁面一旦回到原文，這些就不該繼續動。紅點清的是自己這個 frame 的份（background 逐 frame 記錄）。
+  // 回傳還原時已脫離 DOM 的元素數（供 caller log）
+  function resetPageState({ keepSticky = false, keepContext = false } = {}) {
+    if (editModeActive) toggleEditMode(false);
+    SK.cancelRescan();
     SK.abortRescanRuns();
+    SK.stopSpaObserver();
     const detached = restoreInjectedDom();
+    STATE.translated = false;
+    if (!keepContext) {
+      STATE.translatedBy = null;
+      STATE.translationContext = null;
+      STATE.translatedMode = null;
+      STATE.partialModeActive = false;
+      // 術語表對照裁剪 seen 狀態跟頁面翻譯生命週期綁定：下一輪重新「第一次出現保留對照」
+      SK.clearAnnotationDedupeRules?.();
+    }
+    if (!keepSticky) {
+      STATE.stickyTranslate = false;
+      STATE.stickySlot = null;
+      // 只影響當前 tab，不影響樹中其他 tab
+      SK.safeSendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
+    }
+    SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
+    return detached;
+  }
+  SK.resetPageState = resetPageState;
+
+  // 取消翻譯的還原。userCancel = 使用者按鍵 / 按鈕主動取消：放棄這次翻譯，延續翻譯一併清掉
+  //（與 restorePage 相同）。其餘（背景簡繁轉換被手動翻譯擠掉、主流程 unwind 的保底）維持
+  // 延續翻譯與翻譯設定不動——緊接著的新一輪或下一次觸發會自己決定
+  function restoreOriginalHTMLAndReset({ userCancel = false } = {}) {
+    const detached = resetPageState({ keepSticky: !userCancel, keepContext: !userCancel });
     if (detached > 0) {
       SK.sendLog?.('warn', 'system', 'restoreOriginalHTMLAndReset: restored detached elements (framework may reattach)', { detached });
     }
-    STATE.translated = false;
-    // v1.10.20: 翻譯開始時就會點亮 icon badge（SET_BADGE_TRANSLATED），
-    // abort 取消後頁面已還原為原文，badge 必須跟著清，否則紅點殘留
-    // （popup 顯示「就緒」但 icon 仍顯示翻譯中）。restorePage 路徑本就有清，
-    // 這條 abort 共用 helper 先前漏掉。
-    SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
   }
 
   // v1.10.20: 快速鍵取消翻譯改為「按下當下立即還原原文」，不等 in-flight 批次 unwind。
@@ -2173,7 +2207,7 @@
       STATE.translatingConvertOnly = false;
       STATE.abortController = null;
     }
-    restoreOriginalHTMLAndReset();
+    restoreOriginalHTMLAndReset({ userCancel: !silent });
     // silent：手動翻譯擠掉背景 convertOnly run 時不跳「已取消」——使用者按的是
     // 「翻譯」，看到取消 toast 只會困惑（接著馬上會出現翻譯進度 toast）
     if (!silent) {
@@ -2231,32 +2265,12 @@
       location.reload();
       return;
     }
-    if (editModeActive) toggleEditMode(false);
-    SK.cancelRescan();
-    // v1.10.46(批次 2-4):還原時 abort in-flight 的 rescan 批次,擋掉晚到回應再注入
-    SK.abortRescanRuns();
-    SK.stopSpaObserver();
-    // 術語表對照裁剪 seen 狀態跟頁面翻譯生命週期綁定:還原即歸零,
-    // 下一輪 translatePage 重新「第一次出現保留對照」
-    SK.clearAnnotationDedupeRules?.();
-
-    // v1.5.0 起的 dual wrapper / v1.9.27 nodeValue mutate / single innerHTML 三軌還原
-    // 與 Map 清理收斂到 restoreInjectedDom()（v2.0.78 批次 3 B3，與取消翻譯路徑
-    // restoreOriginalHTMLAndReset 共用，歷史演進註解見該函式）
-    const restoreDetached = restoreInjectedDom();
+    // 停 rescan / observer / 編輯模式、三軌 DOM 還原、狀態與延續翻譯歸零都在 resetPageState
+    //（與取消翻譯、SPA 換頁共用的單一實作）
+    const restoreDetached = resetPageState();
     if (restoreDetached > 0) {
       SK.sendLog?.('warn', 'system', 'restorePage: restored detached elements (framework may reattach)', { detached: restoreDetached });
     }
-    STATE.translated = false;
-    STATE.translatedBy = null;  // v1.4.0
-    STATE.translationContext = null;
-    STATE.translatedMode = null;  // v1.5.0
-    STATE.stickyTranslate = false;
-    STATE.stickySlot = null;    // v1.4.12
-    STATE.partialModeActive = false;  // v1.8.5
-    SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
-    // v1.4.11: 清除跨 tab sticky（只影響當前 tab，不影響樹中其他 tab）
-    SK.safeSendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
     SK.showToast('success', SK.t('toast.restored'), { progress: 1, autoHideMs: 2000 });
   }
 
@@ -2665,7 +2679,9 @@
       units = SK.consolidateDualInlineUnits(units);
     }
     if (units.length === 0) {
-      SK.showToast('error', SK.t('toast.noContent'), { autoHideMs: 3000 });
+      // iframe 內靜默，同 Gemini 路徑
+      if (SK.isTopFrame) SK.showToast('error', SK.t('toast.noContent'), { autoHideMs: 3000 });
+      else SK.sendLog('info', 'translate', 'no units in sub-frame, silent exit');
       SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {}); // 同 Gemini 路徑
       markConvertedAgain();
       releaseRunState(myAbortController);
@@ -3407,6 +3423,40 @@
   // 掛到 SK 讓 content-spa.js（SPA 導航續翻）也能呼叫
   SK.handleTranslatePreset = handleTranslatePreset;
 
+  // 頁面內的使用者觸發入口（自訂快速鍵 content-shortcuts.js、懸浮按鈕 content-floating-icon.js）
+  // 用這個，不直接呼叫 handleTranslatePreset：請 background 對分頁所有 frame 廣播，與瀏覽器層
+  // 快速鍵、工具列選單同一條派送。直接呼叫只會動到自己這個 frame——頂層翻了 iframe 沒翻，
+  // 之後改用廣播入口時兩邊各自反轉，變成「一邊翻譯、一邊還原」永遠對不齊。
+  // background 回失敗、或一時沒回應（iOS Safari 的 background 被系統回收後可能叫不醒）時，
+  // 退回只處理本 frame，不讓按鍵沒反應。等待上限 _BROADCAST_FALLBACK_MS；逾時先在本地處理後，
+  // background 若晚到才把廣播送來，本 frame 以 nonce 認出「這一次我已經處理過」而略過
+  //（否則同一次按鍵會先翻譯、接著又被當成第二次按鍵而取消），其他 frame 照常處理
+  const _BROADCAST_FALLBACK_MS = 600;
+  const _presetHandledLocally = new Set();
+  let _presetNonceSeq = 0;
+  SK.triggerPresetAllFrames = function triggerPresetAllFrames(slot, opts = {}) {
+    const force = opts.force === true;
+    const nonce = `${Date.now().toString(36)}-${(_presetNonceSeq++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    let settled = false;
+    const local = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      _presetHandledLocally.add(nonce);
+      // 晚到的廣播最多幾十秒內會來；之後不會再有，清掉避免集合無限長大
+      setTimeout(() => _presetHandledLocally.delete(nonce), 60_000);
+      handleTranslatePreset(slot, { force });
+    };
+    const timer = setTimeout(local, _BROADCAST_FALLBACK_MS);
+    const payload = force ? { slot, force: true, nonce } : { slot, nonce };
+    let sent = null;
+    try { sent = SK.safeSendMessage({ type: 'BROADCAST_PRESET', payload }); } catch (_) { sent = null; }
+    if (!sent || typeof sent.then !== 'function') { local(); return; }
+    sent.then((res) => {
+      if (res && res.ok === true) { settled = true; clearTimeout(timer); } else { local(); }
+    }).catch(local);
+  };
+
   // 使用者在本分頁用選單字幕開關表達的意圖，綁當下這支影片：換片後 content-youtube.js 會依
   // 設定值 / 先前狀態重新決定要不要翻，舊意圖不再適用
   let _ytSubtitleIntent = null;
@@ -3415,20 +3465,27 @@
     catch (_) { return location.pathname; }
   }
 
+  // 只有頂層 frame 回應的訊息。tabs.sendMessage 不指定 frameId 會廣播到所有 frame，先回應的
+  // 那個贏；這些訊息問的是「整個分頁」的事，iframe 搶答會給出錯的答案（工具列選單把已翻譯的
+  // 頁面顯示成未翻譯、把嵌入影片頁當成主文送出）。集中在這裡守門，不逐條各寫一次
+  const _TOP_FRAME_ONLY_MESSAGES = new Set(['QUERY_FOCUS', 'GET_STATE', 'EXTRACT_PAGE_HTML']);
+
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!SK.isTopFrame && _TOP_FRAME_ONLY_MESSAGES.has(msg?.type)) return false;
     // manifest 快速鍵挑目標分頁（lib/command-tab.js）：background 問「這頁現在有沒有鍵盤焦點」。
     // Safari 全螢幕左右分割時「目前視窗」不可靠，多視窗時改用有焦點的那個分頁。
-    // 只有頂層 frame 回應——iframe 的 hasFocus() 通常是 false，不可搶在頂層之前回答；
-    // 頂層的 hasFocus() 在焦點落在自己的 iframe 裡時也是 true。同步回應。
+    // 只有頂層 frame 回應（上方清單）——iframe 的 hasFocus() 通常是 false，不可搶在頂層之前
+    // 回答；頂層的 hasFocus() 在焦點落在自己的 iframe 裡時也是 true。同步回應。
     if (msg?.type === 'QUERY_FOCUS') {
-      if (window.top !== window) return false;
       let focused = false;
       try { focused = document.hasFocus(); } catch (_) { /* 回 false＝交給 background 退回目前視窗 */ }
       sendResponse({ focused });
       return;
     }
     if (msg?.type === 'TRANSLATE_PRESET') {
-      handleTranslatePreset(Number(msg.payload?.slot));
+      // 本 frame 等不到 background 而已先在本地處理過的那一次（見 triggerPresetAllFrames）
+      if (msg.payload?.nonce && _presetHandledLocally.delete(msg.payload.nonce)) return;
+      handleTranslatePreset(Number(msg.payload?.slot), { force: msg.payload?.force === true });
       return;
     }
     if (msg?.type === 'TOGGLE_TRANSLATE') {
@@ -3438,7 +3495,13 @@
       return;
     }
     if (msg?.type === 'TOGGLE_EDIT_MODE') {
-      sendResponse(toggleEditMode());
+      // 每個 frame 都切換（iframe 內的譯文一樣可編輯），但只有頂層回應——工具列選單顯示的
+      // 段數與狀態以頂層為準，不由先回應的 iframe 決定。payload.force 由選單帶入目標狀態
+      //（開 / 關），各 frame 對齊同一個方向，不各自反轉
+      const _force = (typeof msg.payload?.force === 'boolean') ? msg.payload.force : undefined;
+      const _res = toggleEditMode(_force);
+      if (!SK.isTopFrame) return false;
+      sendResponse(_res);
       return true;
     }
     if (msg?.type === 'GET_STATE') {
@@ -3464,8 +3527,7 @@
       // 廣告 iframe 也跑同一個 listener;browser.tabs.sendMessage 未指定 frameId 會廣播到
       // 所有 frame,某個 iframe（youtube 嵌入頁）先回應就會把「影片嵌入頁的文件」當主文
       // 送出 → Instapaper 存成影片（readtrung 實測:youtube-nocookie iframe frame 回了
-      // 它自己的影片頁,347 字 = 影片標題,整篇文章被換掉）。非頂層 frame 不回應。
-      if (window.top !== window) return false;
+      // 它自己的影片頁,347 字 = 影片標題,整篇文章被換掉）。非頂層 frame 不回應（上方清單）。
       try {
         sendResponse({ ok: true, ...SK.extractPageHtml(document) });
       } catch (err) {
@@ -3798,7 +3860,9 @@
 
   // ─── 初始化 ──────────────────────────────────────────
 
-  SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
+  // 頂層文件初始化＝整頁換新：把這個分頁的紅點記錄整個歸零（reset）。iframe 初始化只清
+  // 自己那一份，不可動到頂層已翻譯的紅點（background 逐 frame 記錄）
+  SK.safeSendMessage(SK.isTopFrame ? { type: 'CLEAR_BADGE', payload: { reset: true } } : { type: 'CLEAR_BADGE' }).catch(() => {});
 
   SK.sendLog('info', 'system', 'content script ready', { version: browser.runtime.getManifest().version, url: location.href });
 
@@ -3836,7 +3900,13 @@
       } catch { /* 舊環境不支援，視為 navigate */ }
       // 延後啟用的 frame（content-ns.js _sk_watchFrameUntilEligible）不清：它可能在使用者翻譯後
       // 才被點開，此時 sticky 是這次翻譯留下的，清掉會讓這個 frame 不翻、之後的連結也不延續
-      if (navType === 'reload' && !window.__shinkansen_late_enable) {
+      // 只有頂層 frame 清：延續翻譯是整個分頁的狀態，iframe 自己重新載入（頁面腳本換內容、
+      // 自動刷新的嵌入元件）不代表使用者想放棄。iframe 遇到 reload 也不查詢延續翻譯——
+      // 頂層重新載入時子 frame 同樣是 reload，此時頂層正要清掉，搶在前面查到會只剩 iframe 被翻
+      // 延後啟用的 iframe 例外（照常查詢）：它在頁面翻譯後才被點開，頂層早已處理完，沒有搶先的問題
+      if (navType === 'reload' && !SK.isTopFrame && !window.__shinkansen_late_enable) {
+        SK.sendLog('info', 'system', 'sub-frame reload, sticky left to top frame', { url: location.href });
+      } else if (navType === 'reload' && !window.__shinkansen_late_enable) {
         await SK.safeSendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
         SK.sendLog('info', 'system', 'page reload, sticky cleared', { navType, url: location.href });
       } else {

@@ -478,6 +478,13 @@ if (window.__shinkansen_loaded && !(window.__shinkansen_late_enable && window.__
     } catch (_) { return false; }
   };
 
+  // 這份 content script 是否跑在分頁的頂層 frame。all_frames 注入後每個合格 iframe 都跑同一份
+  // 程式；「分頁層級」的事（回答工具列選單的狀態查詢、重新載入時清掉延續翻譯、擷取整頁內容、
+  // 沒有內容時的錯誤提示）只由頂層負責，一律以此判斷，不各自寫 window.top 比較
+  SK.isTopFrame = (() => {
+    try { return window === window.top; } catch (_) { return true; }
+  })();
+
   SK.safeSendMessage = function safeSendMessage(msg) {
     if (!SK.isExtensionContextAlive()) return Promise.resolve(undefined);
     try {

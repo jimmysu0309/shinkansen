@@ -248,7 +248,7 @@ target 為中文變體時，偵測為**相反變體**的段落不送 LLM，改�
 
 已知限制（`dual`）：段落只是某個區塊的一部分直接文字、區塊內另有其他段落時（例如多段留言的第一段），該段仍以譯文原地取代。整個區塊就是一段混合文字（文字夾 emoji 圖、粗體、換行）時照常雙語對照。
 
-**內嵌框架（iframe）**：整頁翻譯與還原會一併作用在頁面內的 iframe（嵌入圖表、內嵌閱讀器等），包含由網頁程式產生內容的 iframe（`srcdoc`、`blob:`、`about:blank`）。寬不足 200px 或高不足 100px、或隱藏中的 iframe 不啟用，之後變大或顯示出來會自動啟用；頁面已翻譯時接著翻譯。嵌入式影片播放器與整份可編輯的文字編輯器 iframe 不翻。以圖片或 canvas 繪製內容的閱讀器不支援。細節見 SPEC-PRIVATE §32.bf。
+**內嵌框架（iframe）**：整頁翻譯與還原會一併作用在頁面內的 iframe（嵌入圖表、內嵌閱讀器等），包含由網頁程式產生內容的 iframe（`srcdoc`、`blob:`、`about:blank`）。寬不足 200px 或高不足 100px、或隱藏中的 iframe 不啟用，之後變大或顯示出來會自動啟用；頁面已翻譯時接著翻譯。嵌入式影片播放器與整份可編輯的文字編輯器 iframe 不翻。以圖片或 canvas 繪製內容的閱讀器不支援。所有觸發入口（瀏覽器層快速鍵、自訂快速鍵、工具列圖示選單、懸浮按鈕、多指手勢）都同時作用在頂層與 iframe；工具列圖示的紅點在任一 frame 顯示譯文時亮著，全部還原後才熄；沒有文字的 iframe 靜默略過，不另跳提示；延續翻譯（sticky）是整個分頁的狀態，iframe 自己重新載入不會清掉；工具列圖示選單顯示的狀態以頂層為準。細節見 SPEC-PRIVATE §32.bf。
 
 **視覺標記**（`translationMarkStyle`，dual 模式譯文標記）：
 
@@ -322,7 +322,7 @@ shinkansen/
 ├── content-x.js              # X（Twitter）影片 ASR 字幕翻譯（原生 text track 顯示）
 ├── content-touch.js          # iOS 多指 tap 手勢（三指 / 四指；IS_IOS_BUILD gate，桌面 build 為 no-op）
 ├── content.js                # 主協調層（translatePage、Debug API、初始化）
-├── content-shortcuts.js      # 自訂快速鍵 keydown capture 比對 → 本地 dispatch（§10.1）
+├── content-shortcuts.js      # 自訂快速鍵 keydown capture 比對 → 全 frame 廣播（§10.1）
 ├── content-hover.js          # 懸停翻譯：修飾鍵 + 游標停留只翻該段（§10.2.5）
 ├── content-floating-icon.js  # 懸浮按鈕
 ├── content.css

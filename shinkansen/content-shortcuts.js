@@ -1,15 +1,17 @@
-// content-shortcuts.js — 自訂快速鍵 content script（捕捉 keydown → 本地 dispatch）
+// content-shortcuts.js — 自訂快速鍵 content script（捕捉 keydown → 請 background 對全 frame 廣播）
 //
 // 動機：Safari（含 iOS / iPadOS）沒有使用者自訂快速鍵入口（Chrome 有
 // chrome://extensions/shortcuts;Firefox 有 about:addons),iPad 外接鍵盤使用者
 // 完全無法改鍵。Safari 也不支援 commands.update()——manifest suggested_key 是死的。
 // 唯一通用解是 content script 層自己攔 keydown:options 錄製的組合存
-// storage.sync.customShortcuts，這裡比對命中後直接呼叫 SK.handleTranslatePreset(slot)。
+// storage.sync.customShortcuts，這裡比對命中後呼叫 SK.triggerPresetAllFrames(slot)。
 //
-// 為何本地 dispatch（不繞 background）：SK.handleTranslatePreset 已含完整 toggle
-// 邏輯（閒置→翻譯 / 翻譯中→abort / 已翻譯→restore），跟 commands onCommand 的
-// Alt+S 與四指 tap 同一條決策入口（單一資料源）。content 端直接呼叫 = 零訊息
-// 往返，也避開 iOS Safari background 被系統回收後不再喚醒的問題。
+// 派送（2026-12-24 起）：請 background 對分頁所有 frame 廣播 TRANSLATE_PRESET，與 commands
+// onCommand 的 Alt+S、多指手勢、工具列選單同一條路徑——各 frame 的 SK.handleTranslatePreset
+// 含完整 toggle 邏輯（閒置→翻譯 / 翻譯中→abort / 已翻譯→restore）。先前是只呼叫本 frame 的
+// handleTranslatePreset：焦點在哪個 frame 就只動那個 frame，與廣播入口混用後各 frame 的
+// 翻譯 / 還原狀態會錯開。iOS Safari 的 background 被系統回收後可能叫不醒，
+// triggerPresetAllFrames 等不到回應會退回只處理本 frame（細節見 content.js）。
 //
 // 與 manifest 預設鍵的關係：預設鍵在 browser 層、程式停不掉，兩者並存。
 // shortcut-utils.validate 拒絕「自訂值 == 預設值」避免同一按鍵雙觸發。
@@ -68,9 +70,11 @@
         // 快速鍵「頁面收不到」的行為對齊）。
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (typeof SK.handleTranslatePreset === 'function') {
+        // 走全 frame 廣播（content.js triggerPresetAllFrames），與瀏覽器層快速鍵行為一致：
+        // 焦點在 iframe 裡按下時，頂層與其他 frame 也一起翻譯 / 還原
+        if (typeof SK.triggerPresetAllFrames === 'function') {
           SK.sendLog && SK.sendLog('info', 'system', 'custom shortcut matched', { slot });
-          SK.handleTranslatePreset(Number(slot));
+          SK.triggerPresetAllFrames(Number(slot));
         }
         return;
       }

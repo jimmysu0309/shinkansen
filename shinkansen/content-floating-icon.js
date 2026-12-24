@@ -30,7 +30,7 @@
 (function (SK) {
   'use strict';
   if (!SK || SK.disabled) return;        // iframe gate（content-ns.js）
-  if (window !== window.top) return;     // 只在主 frame 放一顆
+  if (!SK.isTopFrame) return;     // 只在主 frame 放一顆
 
   const LONGPRESS_MS = 500;              // 壓住達此毫秒 = 長按 → 開選單；之前放開 = 短按
   const DRAG_THRESHOLD_PX = 8;           // 拖移門檻：滑鼠 / 觸控筆（位移超過 = 進入拖移，取消短按 / 長按）
@@ -526,9 +526,11 @@
   // ─── 翻譯觸發 ───────────────────────────────────────────────────────────
   // force=true（長按選單選引擎）：直接用該 preset 重新翻譯，不先還原原文（換引擎=重譯）。
   // 短按走 force=false，維持 toggle 語意（已譯→還原）。
+  // 走全 frame 廣播（content.js triggerPresetAllFrames）：懸浮按鈕只放在頂層，直接呼叫本 frame
+  // 的翻譯函式會讓 iframe 內的內容沒被翻到
   function runPreset(slot, force) {
-    if (typeof SK.handleTranslatePreset === 'function') {
-      SK.handleTranslatePreset(slot, { force: force === true });
+    if (typeof SK.triggerPresetAllFrames === 'function') {
+      SK.triggerPresetAllFrames(slot, { force: force === true });
     }
   }
 

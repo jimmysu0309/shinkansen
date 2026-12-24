@@ -156,6 +156,9 @@ async function refreshCacheInfo() {
   }
 }
 
+// 頂層 frame 目前是否在編輯譯文模式（GET_STATE / TOGGLE_EDIT_MODE 的回應更新）
+let _editing = false;
+
 async function refreshTranslateButton() {
   // 詢問 content script 目前是否已翻譯，動態切換按鈕標籤
   const btn = $('translate-btn');
@@ -163,7 +166,8 @@ async function refreshTranslateButton() {
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return;
-    const resp = await browser.tabs.sendMessage(tab.id, { type: 'GET_STATE' });
+    // frameId 0：只問頂層 frame。不指定會廣播到所有 frame，iframe 先回應就拿到它的狀態
+    const resp = await browser.tabs.sendMessage(tab.id, { type: 'GET_STATE' }, { frameId: 0 });
     // translated = 下一次按是還原；injected = 頁面有譯文可編輯。兩者在「只被簡繁自動轉換 /
     // 懸停翻譯處理過、還有未翻內容」的頁面上不同：按鈕是「翻譯本頁」，但已注入的段落仍可編輯
     if (resp?.translated) {
@@ -176,6 +180,7 @@ async function refreshTranslateButton() {
     // v1.0.3: 有譯文時顯示編輯按鈕
     if (resp?.translated || resp?.injected) {
       editBtn.hidden = false;
+      _editing = !!resp?.editing;
       editBtn.textContent = resp?.editing ? t('popup.action.editDone') : t('popup.action.editStart');
     } else {
       editBtn.hidden = true;
@@ -735,8 +740,11 @@ $('edit-btn').addEventListener('click', async () => {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return;
   try {
-    const resp = await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_EDIT_MODE' });
+    // 對所有 frame 廣播（iframe 內的譯文一樣可編輯），帶上目標狀態讓各 frame 往同一個方向切；
+    // 回應只來自頂層 frame
+    const resp = await browser.tabs.sendMessage(tab.id, { type: 'TOGGLE_EDIT_MODE', payload: { force: !_editing } });
     if (resp?.ok) {
+      _editing = !!resp.editing;
       $('edit-btn').textContent = resp.editing ? t('popup.action.editDone') : t('popup.action.editStart');
       statusEl.textContent = resp.editing
         ? t('popup.status.editMode', { count: resp.elements })

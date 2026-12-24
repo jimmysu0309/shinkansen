@@ -47,66 +47,18 @@
       STATE.translating = false;
       STATE.abortController = null;
     }
-    // v2.0.78（批次 3 B2）：編輯中發生 SPA 導航時先結束編輯模式（對照 restorePage
-    // 同款守門）。必須在下方 marker 剝除「之前」呼叫——toggleEditMode(false) 靠
-    // marker 找回要清 contenteditable / shinkansen-editable 的元素；殘存共用元素
-    // （header 等）的這些 attribute 不清，後續 sticky 續翻會被偵測層排除永不再翻
-    SK.exitEditModeIfActive?.();
-    SK.cancelRescan();
-    // v1.10.46(批次 2-4):SPA 換頁時 abort in-flight 的 rescan 批次——舊頁 rescan 的
-    // 晚到回應不得注入新頁(translateUnitsByProvider 統一掛的 rescan signal 在此失效)
-    SK.abortRescanRuns?.();
-    stopSpaObserver();
-    // v1.10.57: SPA 子頁導航時站點常保留部分舊節點(header / nav / 共用區塊)。這些節點仍
-    // 掛 marker + 顯示譯文,但下面馬上要 clear originalHTML/translatedHTML → 還原資料消失
-    // → 孤兒譯文。隨後 sticky 續翻時 collectParagraphs 看到的是譯文(isAlreadyInTarget 全跳)
-    // → 空翻 → STATE.translated 永遠回不來 → popup / icon 與畫面永久不一致(殭屍狀態,
-    // 「已翻譯頁面點 url 延伸子孫 url」實測重現)。解法:clear 之前先把仍 connected 的注入
-    // 節點還原回原文,讓續翻看到原文正常翻;已翻過的舊內容重翻走 cache hit(近乎零成本),
-    // 只有子頁真新內容才打 API。single / dual / nodeValue mutate 三種注入痕跡都要清。
-    // v2.0.85: detached el 也照樣還原（與 content.js restoreInjectedDom 同修法）——
-    // framework 可能 detach 後 reattach 同一節點,只還原 connected 會讓 reattach 回來的
-    // 節點帶著譯文 + marker 殭屍殘留
-    let _spaStripped = 0;
-    STATE.originalHTML.forEach((originalHTML, el) => {
-      // AMO source review: originalHTML 來自本 extension 翻譯前自存的原始 DOM 字串,純還原用。
-      // 2026-09-11 code review §3.1-2：innerHTML 沒動過的元素不重寫（同 content.js restore 守門）
-      if (el.innerHTML !== originalHTML) el.innerHTML = originalHTML;
-      el.removeAttribute('data-shinkansen-translated');
-      SK.restoreLocaleStyling?.(el);
-      _spaStripped++;
-    });
-    // dual wrapper(同時清 data-shinkansen-dual-source attribute)
-    if (STATE.translatedMode === 'dual' || (STATE.translationCache && STATE.translationCache.size > 0)) {
-      SK.removeDualWrappers?.();
-    }
-    // framework-managed nodeValue mutate:還原 text node + 清 marker（v2.0.85: detached 也寫,同上）
-    if (STATE.nodeValueMutateBackup && STATE.nodeValueMutateBackup.size > 0) {
-      STATE.nodeValueMutateBackup.forEach((backup, el) => {
-        backup.forEach(({ node, originalValue }) => {
-          if (node) { try { node.nodeValue = originalValue; } catch (_) {} }
-        });
-        try {
-          el.removeAttribute('data-shinkansen-nodevalue-mutated');
-          SK.restoreLocaleStyling?.(el);
-        } catch (_) {}
-      });
-    }
-    STATE.originalHTML.clear();
-    STATE.translatedHTML.clear();
-    STATE.translatedHTMLByText?.clear?.();
-    STATE.originalText?.clear?.();
-    STATE.translationCache?.clear?.();
-    STATE.nodeValueMutateBackup?.clear?.();
-    STATE.originalLang?.clear?.();
-    STATE.originalFontFamily?.clear?.();
-    STATE.hoverTranslated = false;  // 換頁後懸停翻譯痕跡已隨簿記清掉
-    SK.restoreDocLang?.();  // v2.0.73:SPA 換頁後新內容是原文,<html lang> 還原原值
-    // v2.0.85: Map 已全清,掃掉簿記追不到的無主殭屍 marker(與 restoreInjectedDom 同)
-    SK.sweepOrphanTranslationMarkers?.();
-    STATE.translated = false;
+    // 頁面交回原文走 content.js resetPageState（與還原、取消翻譯共用的單一實作）：結束編輯模式
+    //（必須在 marker 剝除之前——靠 marker 找回要清 contenteditable 的元素）、停 rescan 計時與
+    // 進行中批次（舊頁 rescan 的晚到回應不得注入新頁）、停 SPA observer、三軌注入痕跡還原、
+    // 清簿記 Map、還原 <html lang>、掃無主 marker、清紅點。
+    // 為什麼換頁要先還原：站點常保留部分舊節點（header / nav / 共用區塊），這些節點仍掛 marker
+    // 並顯示譯文；簿記清掉後它們成了還原不了的孤兒譯文，接著 sticky 續翻時偵測層看到的是譯文
+    // 而全數跳過 → 空翻 → 狀態永遠回不來。先還原成原文，續翻才看得到原文（已翻過的走快取）。
+    // 脫離 DOM 的節點也照樣還原：framework 可能 detach 後 reattach 同一個節點。
+    // 換頁保留延續翻譯與翻譯設定（keepSticky / keepContext）：續翻要沿用同一組
+    const _spaStripped = STATE.originalHTML.size;
+    SK.resetPageState({ keepSticky: true, keepContext: true });
     STATE._glossaryPromise = null;
-    SK.safeSendMessage({ type: 'CLEAR_BADGE' }).catch(() => {});
     SK.hideToast();
     SK.sendLog('info', 'spa', 'SPA navigation detected, state reset', { url: location.href, stickyTranslate: STATE.stickyTranslate, strippedConnected: _spaStripped });
   }
