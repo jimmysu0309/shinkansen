@@ -1186,7 +1186,21 @@
         const inner = m[2];
         const slot = slots[idx];
         if (slot && matchedRef.used) matchedRef.used.add(idx);
-        if (slot && slot.reuseNode && slot.node && cloneReuse) {
+        if (slot && slot.atomic && slot.node) {
+          // atomic slot 被模型寫成配對形式 ⟦N⟧…⟦/N⟧：整顆原樣放回，不看 inner。
+          // 必須排在下面兩個 reuseNode 分支之前——atomic + reuseNode 的 slot（零文字圖示按鈕、
+          // 表單控制項、活媒體節點）若先落進 reuseNode 分支，會被當成「殼」清空子節點再塞 inner，
+          // 選單選項 / 圖示就此消失，而且清的是頁面上的活節點，還原也救不回。
+          // 同 m[3] 臂：atomic + reuseNode 在非 cloneReuse 用途放活節點
+          const cloned = (slot.reuseNode && !cloneReuse) ? slot.node : slot.node.cloneNode(true);
+          if (_isInlineImgNode(cloned)) {
+            _appendInlineImg(frag, cloned);
+          } else {
+            _maybePadCjkLatinSpace(frag, cloned);
+            frag.appendChild(cloned);
+          }
+          matchedRef.count++;
+        } else if (slot && slot.reuseNode && slot.node && cloneReuse) {
           // 非注回原 el 的用途：clone 殼重建，不動原 node(見 deserializeWithPlaceholders 註解)
           const shell = slot.node.cloneNode(false);
           shell.appendChild(parseSegment(inner, slots, matchedRef, cloneReuse));
@@ -1221,16 +1235,6 @@
           _maybePadCjkLatinSpace(frag, shell);
           frag.appendChild(shell);
           if (splitRest) frag.appendChild(document.createTextNode(splitRest));
-          matchedRef.count++;
-        } else if (slot && slot.atomic && slot.node) {
-          // 同上 m[3] 臂：atomic + reuseNode 在非 cloneReuse 用途放活節點
-          const cloned = (slot.reuseNode && !cloneReuse) ? slot.node : slot.node.cloneNode(true);
-          if (_isInlineImgNode(cloned)) {
-            _appendInlineImg(frag, cloned);
-          } else {
-            _maybePadCjkLatinSpace(frag, cloned);
-            frag.appendChild(cloned);
-          }
           matchedRef.count++;
         } else {
           const innerFrag = parseSegment(inner, slots, matchedRef, cloneReuse);

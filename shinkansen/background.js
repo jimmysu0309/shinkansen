@@ -976,6 +976,8 @@ const messageHandlers = {
         DOC_FETCH_TIMEOUT_MS / 1000,
         (typeof userTimeoutSec === 'number' && userTimeoutSec > 0) ? userTimeoutSec : 0,
       );
+      // 同 TRANSLATE_DOC_BATCH：逾時重試 1 次，逾時代表批太大，交 translate.js 對切縮批
+      overrides.timeoutRetries = 1;
       if (typeof td.temperature === 'number' && Number.isFinite(td.temperature)) {
         overrides.temperature = td.temperature;
       }
@@ -2243,8 +2245,16 @@ async function handleTranslateGoogle(payload, sender, cacheSuffix) {
       tl,
     });
 
-    // 3. 寫回快取
-    await cache.setBatch(missingTexts, fresh, effectiveCacheSuffix);
+    // 3. 寫回快取。失敗段（res.failedIdxs：回的是原文 placeholder，不是端點給的譯文）不寫——
+    // 寫了之後每次重翻都 cache hit，那幾段永遠顯示原文，要手動清快取才會好
+    const failedSet = new Set(res.failedIdxs || []);
+    if (failedSet.size > 0) {
+      debugLog('warn', 'cache', 'google batch: failed segments not cached', {
+        failed: failedSet.size, total: missingTexts.length,
+      });
+    }
+    const okIdxs = missingTexts.map((_, i) => i).filter((i) => !failedSet.has(i));
+    await cache.setBatch(okIdxs.map((i) => missingTexts[i]), okIdxs.map((i) => fresh[i]), effectiveCacheSuffix);
 
     // 4. 記錄用量（費用 $0，以字元計）
     // v1.5.7: 走 upsertGoogleUsage 合併同一篇 URL 一小時內的批次到單一紀錄，

@@ -51,7 +51,11 @@
   // v1.9.15 雙向偵測:同時統計 simp + trad 命中數,任一邊乾淨優先 short-circuit。
   // 既有比例 fallback(simp/cjk ≥ 0.2)維持,確保「短文補字策略」(v0.76)不被破壞。
   SK.detectTextLang = function detectTextLang(text) {
-    const htmlLang = document.documentElement.lang || '';
+    // 讀「Shinkansen 動手前」的 <html lang>，不讀 live 值：single 模式翻譯成功後
+    // applyDocTargetLang 會把 lang 改成目標語言，讀 live 值的話目標為 ja / ko 時之後所有文字
+    // 都在這裡短路成目標語言（晚載內容、無限捲動、「翻譯剩餘段落」全被判成已是目標語言而不送翻）；
+    // 原頁 lang=ja / ko 時則是翻完後失去短路，首輪與 rescan 判斷不一致
+    const htmlLang = SK.getOriginalDocLang();
     if (/^ja\b/i.test(htmlLang)) return 'ja';
     if (/^ko\b/i.test(htmlLang)) return 'ko';
 

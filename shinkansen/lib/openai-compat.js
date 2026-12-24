@@ -32,7 +32,7 @@ import { buildThinkingPayload, detectProvider } from './openai-compat-thinking.j
 import { codedError } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
 
 import {
-  fetchWithRetry, readJsonBody, alignAndFallback, runChunkedBatch, emptyContentError, parseLlmJson, emptyUsage,
+  DEFAULT_TIMEOUT_RETRIES, fetchWithRetry, readJsonBody, alignAndFallback, runChunkedBatch, emptyContentError, parseLlmJson, emptyUsage,
   normalizeMessageContent,
 } from './llm-common.js';
 
@@ -333,7 +333,10 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
   const timeoutMs = (typeof fetchTimeoutSec === 'number' && fetchTimeoutSec > 0)
     ? fetchTimeoutSec * 1000
     : DEFAULT_FETCH_TIMEOUT_MS;
-  const fetchOpts = { maxRetries, timeoutMs, headers, logPrefix: 'openai-compat' };
+  // 逾時類重試上限與 Gemini 路徑一致（預設 DEFAULT_TIMEOUT_RETRIES）。沒帶的話 fetchWithRetry
+  // 會退回 maxRetries：逾時的請求重送 3 次、每次照計費，而 content 端早已放棄等待、譯文接不回頁面
+  const timeoutRetries = (typeof cp.timeoutRetries === 'number') ? cp.timeoutRetries : DEFAULT_TIMEOUT_RETRIES;
+  const fetchOpts = { maxRetries, timeoutMs, timeoutRetries, headers, logPrefix: 'openai-compat' };
   let resp = await fetchWithRetry(url, body, fetchOpts);
 
   // API 回傳非 JSON 時帶前 200 字 preview 拋 customBadResponse（llm-common readJsonBody）

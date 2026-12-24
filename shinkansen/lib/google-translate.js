@@ -130,6 +130,10 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
   //（不可靜默回整批 echo——呼叫端會當「已是 target」寫進快取）
   let anyGroupOk = false;
   let lastGroupErr = null;
+  // 回傳值是「原文 placeholder」而不是端點給的譯文的段（fetch 失敗 / SEP 邊界丟失且逐筆 retry
+  // 也沒拿到回應）。與「端點真的回了跟原文一樣的字」（echo = 已是 target）不同：這些段只是暫時
+  // 沒翻到，呼叫端不可寫進快取，否則之後每次都 cache hit、永遠顯示原文
+  const failedIdxs = new Set();
   for (const group of groups) {
     if (group.long) {
       // 單段超長：在句界切成多次請求後串回（見上方分組註解）
@@ -143,6 +147,7 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
           chars: g.text.length, error: err?.message || String(err),
         });
         result[g.idx] = g.text;
+        failedIdxs.add(g.idx);
       }
       continue;
     }
@@ -159,6 +164,7 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
       hadSepLoss = true;  // placeholder 是原文，跟 echo 分不開，不可套「整頁已是 target」skip
       for (const g of group) {
         result[g.idx] = g.text;
+        failedIdxs.add(g.idx);
         needsRetry.push(g);
       }
       continue;
@@ -174,6 +180,7 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
       hadSepLoss = true;
       for (const g of group) {
         result[g.idx] = g.text;
+        failedIdxs.add(g.idx);
         needsRetry.push(g);
       }
       continue;
@@ -183,6 +190,7 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
       if (tr == null) {
         // SEP 邊界丟失 → 用原文當 placeholder,稍後逐筆 retry
         result[g.idx] = g.text;
+        failedIdxs.add(g.idx);
         needsRetry.push(g);
       } else if (tr.trim() === (g.text || '').trim()) {
         // Google MT echo 原文 → 寫入但標記 retry(retry 失敗仍維持此值,呼叫端
@@ -213,6 +221,8 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
       try {
         const single = await _fetchTranslate(g.text, tl);
         const tr = single[0];
+        // 單筆請求有回應（即使是 echo）= 端點的真實答案，不再算失敗段
+        if (tr != null) failedIdxs.delete(g.idx);
         if (tr != null && tr.trim() !== (g.text || '').trim()) {
           result[g.idx] = tr;
           recoveredCount++;
@@ -235,7 +245,7 @@ export async function translateGoogleBatch(texts, targetLanguage = 'zh-TW') {
     throw lastGroupErr;
   }
 
-  return { translations: result, chars: totalChars };
+  return { translations: result, chars: totalChars, failedIdxs: [...failedIdxs] };
 }
 
 // §3.5-4：單段超長的切分翻譯。在句界（換行 / 句末標點）切成 encode 後 ≤ 上限的片段，
