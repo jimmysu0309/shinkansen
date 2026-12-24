@@ -3576,12 +3576,31 @@ $('usage-sync-disconnect').addEventListener('click', async () => {
 let logPollingTimer = null;
 let logLatestSeq = 0;
 let allLogs = [];          // 累積收到的全部 log entries
-// v1.8.56: dedup 用三元 key，因為 SW 重啟後 logSeq 會重置 → persisted 與新記憶體 buffer 的 seq
-// 可能撞號；改用 ISO timestamp + category + message 做穩定 key（同一筆 log 只會有一份）。
+// v1.8.56: dedup 不能只看 seq，因為 SW 重啟後 logSeq 會重置 → persisted 與新記憶體 buffer 的 seq
+// 可能撞號；用 timestamp + seq + category + message 做穩定 key（同一筆 log 只會有一份）。
+// seq 也要進 key：同一毫秒內同分類同訊息、只有 data 不同的兩筆（例如並行批次各記一筆
+// 「batch done」）是兩筆不同的紀錄，少了 seq 會被當成重複只顯示一筆（code review 2026-12-24 L-7）。
+// 同一筆紀錄在 persisted 與記憶體 buffer 兩邊的 t / seq 都相同，跨來源去重不受影響
 const _seenLogKeys = new Set();
 let _persistedLoaded = false;
 
-function logKey(entry) { return `${entry.t}|${entry.category}|${entry.message}`; }
+function logKey(entry) { return `${entry.t}|${entry.seq}|${entry.category}|${entry.message}`; }
+
+// 分類篩選下拉的選項跟著「實際出現過的分類」補齊：HTML 只列了常用的幾種，其餘分類
+//（update-check、exchange-rate 等）的紀錄看得到卻篩不出來（code review 2026-12-24 L-T6）。
+// 補上的選項直接顯示分類代號（與表格「分類」欄顯示的字相同）。分類字串來自 log 內容，
+// 只收代號形狀的值、設數量上限，並以 textContent 寫入
+const _LOG_CAT_OPTION_MAX = 40;
+function ensureLogCategoryOption(category) {
+  if (typeof category !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(category)) return;
+  const select = $('log-category-filter');
+  if (!select || select.options.length >= _LOG_CAT_OPTION_MAX) return;
+  for (const opt of select.options) if (opt.value === category) return;
+  const opt = document.createElement('option');
+  opt.value = category;
+  opt.textContent = category;
+  select.appendChild(opt);
+}
 
 function appendLogs(entries) {
   let added = 0;
@@ -3590,6 +3609,7 @@ function appendLogs(entries) {
     if (_seenLogKeys.has(k)) continue;
     _seenLogKeys.add(k);
     allLogs.push(e);
+    ensureLogCategoryOption(e.category);
     added++;
   }
   if (allLogs.length > 2000) {
@@ -3793,7 +3813,7 @@ function renderLogTable() {
       const dataJson = JSON.stringify(entry.data, null, 2);
       // v1.8.56 dedup 已知 SW 重啟後 seq 會撞號，DOM id 同理不能用裸 seq(persisted 與
       // 新 buffer 同 seq → 重複 id,toggle / openSet 還原會操作到錯誤的列)。改用與
-      // logKey 相同的穩定三元組 encode 成 id-safe 字串。
+      // logKey 相同的穩定 key encode 成 id-safe 字串。
       const dataId = `log-data-${encodeURIComponent(logKey(entry)).replace(/%/g, '_')}`;
       // v1.5.7: 「使用者手動展開過」或「搜尋只在 data 命中」兩種情況都展開
       const isOpen = openSet.has(dataId) || _searchHitInDataSet.has(entry);

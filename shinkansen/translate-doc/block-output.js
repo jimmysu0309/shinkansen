@@ -14,7 +14,8 @@
 // 已 drift。本檔收斂成：
 //   pickBlockOutput        鏈的選擇（回 { source, value }），純函式、無 DOM
 //   editedHtmlToPlain      editedHtml → 純文字（<br> → \n），唯一實作
-//   sanitizeEditedHtml     editedHtml → 頁面 DocumentFragment（剝 script / style / template 與 on* 屬性）
+//   sanitizeEditedHtml     editedHtml → 頁面 DocumentFragment（元素白名單 + 剝 on* 屬性）；
+//   sanitizeEditedHtmlString 同一份規則的字串版（工作階段還原 / 匯入入庫前）
 //   resolveBlockFragment   鏈 + DOM 化（edited → raw 反序列化 → 純文字），消費端只決定怎麼掛
 // 不 import 任何模組；瀏覽器環境用 document，node 測試環境 editedHtmlToPlain 走 regex fallback。
 
@@ -58,22 +59,126 @@ export function editedHtmlToPlain(html) {
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 }
 
+// ─── editedHtml 消毒（單一實作，2026-12-24 code review F-5）──────────────────
+// 兩個入口共用同一份規則：sanitizeEditedHtml（輸出 / 預覽渲染前 → DocumentFragment）與
+// sanitizeEditedHtmlString（工作階段還原 / 匯入入庫前 → 字串）。原本兩處各抄一份「剝 script /
+// style / template 與 on* 屬性」的黑名單，<meta http-equiv="refresh">、<base>、<link>、<iframe>
+// 這類不在名單上的元素會留下來（前提是匯入別人給的工作階段 JSON）。
+// 現在元素走白名單：
+//   - HTML 元素：只留 EDITED_HTML_ALLOWED_TAGS（行內語意 / 排版殼、圖片與媒體、ruby、表格 / 清單 /
+//     區塊殼、表單控制項）——涵蓋譯文佔位符能帶回來的所有原文行內結構
+//   - SVG 元素：只留 EDITED_SVG_ALLOWED_TAGS（繪圖用元素；不含 script / 動畫）
+//   - MathML 元素：整個命名空間放行（沒有可執行的元素）
+//   - 不在名單上的元素「拆殼留內容」（文字不會不見）；EDITED_HTML_DROP_TAGS 連內容一起移除
+//    （內容不是給人看的文字：script / style / template / iframe / object / embed / noscript / title 等）
+// 屬性：移除 on* 事件屬性，以及網址屬性裡的 javascript: / vbscript:。其餘屬性（class / style /
+// id / data-* / epub:type…）原樣保留——原書合法標記也會帶，分不出來源
+const HTML_NS = 'http://www.w3.org/1999/xhtml';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
+
+export const EDITED_HTML_ALLOWED_TAGS = new Set([
+  // 行內語意 / 排版
+  'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'br', 'cite', 'code', 'data', 'del', 'dfn', 'em',
+  'font', 'i', 'ins', 'kbd', 'mark', 'nobr', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong',
+  'sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr',
+  // ruby
+  'ruby', 'rb', 'rt', 'rp', 'rtc',
+  // 圖片 / 媒體
+  'img', 'picture', 'source', 'audio', 'video', 'track', 'map', 'area',
+  // 區塊殼（段落型 block 內偶爾會有）
+  'p', 'div', 'blockquote', 'pre', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'center',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'address',
+  'section', 'article', 'aside', 'header', 'footer', 'nav', 'main', 'details', 'summary',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'colgroup', 'col',
+  // 表單控制項（段落內的勾選框等，原樣保留的載體）
+  'input', 'select', 'option', 'optgroup', 'textarea', 'button', 'label',
+]);
+// 連內容一起移除：內容不是可見文字，拆殼會把程式碼 / 樣式表文字倒進譯文
+export const EDITED_HTML_DROP_TAGS = new Set([
+  'script', 'style', 'template', 'iframe', 'object', 'embed', 'noscript', 'noembed', 'noframes', 'title',
+]);
+// SVG 命名空間（tag 名稱分大小寫）；fe* 濾鏡基元另以 /^fe[A-Z]/ 放行
+export const EDITED_SVG_ALLOWED_TAGS = new Set([
+  'svg', 'g', 'defs', 'symbol', 'use', 'image', 'switch', 'a',
+  'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'textPath', 'title', 'desc', 'metadata',
+  'clipPath', 'mask', 'pattern', 'marker', 'linearGradient', 'radialGradient', 'stop', 'filter',
+  'foreignObject',
+]);
+const EDITED_SVG_DROP_TAGS = new Set(['script', 'style']);
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'data']);
+// 網址開頭的控制字元 / 空白會被瀏覽器忽略，比對前先去掉
+const SCRIPT_URL_RE = /^(?:javascript|vbscript):/i;
+const isScriptUrl = (v) => SCRIPT_URL_RE.test(String(v).replace(/[\u0000-\u0020]+/g, ''));
+
+// 回 'keep'（保留）/ 'drop'（連內容移除）/ 'unwrap'（拆殼留內容）
+function editedElementVerdict(el) {
+  const ns = el.namespaceURI;
+  if (ns === MATHML_NS) return 'keep';
+  if (ns === SVG_NS) {
+    const name = el.localName;
+    if (EDITED_SVG_DROP_TAGS.has(name)) return 'drop';
+    return (EDITED_SVG_ALLOWED_TAGS.has(name) || /^fe[A-Z]/.test(name)) ? 'keep' : 'unwrap';
+  }
+  if (ns !== HTML_NS) return 'unwrap';
+  const name = el.localName.toLowerCase();
+  if (EDITED_HTML_DROP_TAGS.has(name)) return 'drop';
+  return EDITED_HTML_ALLOWED_TAGS.has(name) ? 'keep' : 'unwrap';
+}
+
+// 就地消毒 container 的子樹（container 本身不檢查）
+function sanitizeEditedSubtree(container) {
+  // 先收再改：邊走邊拆殼會讓走訪順序亂掉
+  const all = [...container.querySelectorAll('*')];
+  for (const el of all) {
+    if (!container.contains(el)) continue; // 祖先已被整顆移除
+    const verdict = editedElementVerdict(el);
+    if (verdict === 'drop') { el.remove(); continue; }
+    if (verdict === 'unwrap') {
+      // 子節點已在 all 裡，之後照樣會被檢查
+      el.replaceWith(...el.childNodes);
+      continue;
+    }
+    for (const attr of [...el.attributes]) {
+      if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+      else if (URL_ATTRS.has(attr.name.toLowerCase()) && isScriptUrl(attr.value)) el.removeAttribute(attr.name);
+    }
+  }
+}
+
 /**
  * 使用者在預覽頁 contenteditable 編輯過的 HTML → 消毒後 parse 成頁面 DocumentFragment。
- * 消毒：剝 script / style / template 元素與 on* 事件屬性（貼上內容可能夾帶）。
  */
 export function sanitizeEditedHtml(html) {
   const container = document.createElement('div');
   container.innerHTML = html;
-  for (const bad of container.querySelectorAll('script, style, template')) bad.remove();
-  for (const el of container.querySelectorAll('*')) {
-    for (const attr of [...el.attributes]) {
-      if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
-    }
-  }
+  sanitizeEditedSubtree(container);
   const frag = document.createDocumentFragment();
   while (container.firstChild) frag.appendChild(container.firstChild);
   return frag;
+}
+
+/**
+ * editedHtml 字串 → 消毒後的字串（工作階段還原 / 匯入入庫前用）。非字串或空字串原樣回傳。
+ * 真實頁面走 DOM（與 sanitizeEditedHtml 同一份規則）；node 測試環境沒有 document 時走 regex
+ * 近似（同一組名單，只處理 HTML 元素）。
+ */
+export function sanitizeEditedHtmlString(html) {
+  if (typeof html !== 'string' || !html) return html;
+  try {
+    if (typeof document !== 'undefined' && document.createElement) {
+      const div = document.createElement('div');
+      div.innerHTML = html;
+      sanitizeEditedSubtree(div);
+      return div.innerHTML;
+    }
+  } catch (_) { /* fall through */ }
+  const dropAlt = [...EDITED_HTML_DROP_TAGS].join('|');
+  return html
+    .replace(new RegExp(`<(${dropAlt})\\b[\\s\\S]*?<\\/\\1\\s*>`, 'gi'), '')
+    .replace(/<\/?([a-zA-Z][^\s/>]*)[^>]*>/g, (m, name) => (EDITED_HTML_ALLOWED_TAGS.has(name.toLowerCase()) ? m : ''))
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
 }
 
 /**

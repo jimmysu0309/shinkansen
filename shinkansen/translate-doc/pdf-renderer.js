@@ -917,14 +917,15 @@ function expandBoxToCoverItems(finalBox, block, items) {
 
 // ----- 從原 PDF 抽 link + 字型 metadata -----
 
-// 用 PDF.js 一輪解全頁,每頁回傳:
-//   - links: { rect, url }  (rect PDF y-up 直接給 pdf-lib 用;新 page 同 size + 1:1 嵌)
-//   - items: [{ str, bbox, isBold }]  (bbox canvas 座標,同 layout-analyzer 用的座標系)
-// items 供 expandBoxToCoverItems 用(W7 起 bold 改走 styleSegments,不再用 items 反推
-// block-level bold)。判 bold 走兩條:
-//   1. font.bold === true (PDF 字型物件直接帶)
-//   2. font.name regex /Bold|Black|Heavy|Demi|Semi/  (subset 過的字型常無 .bold flag,
-//      但 name 通常仍含 weight 字串,例:'BCDFEE+Arial-Black')
+// 用 PDF.js 一輪解全頁(extractPdfMetaForOverlay → 每頁 extractPageMetaForOverlay,在下方
+// 取樣段之後),每頁回傳:
+//   - links: [{ rect, url }]            外部網址連結(rect PDF y-up 直接給 pdf-lib 用;新 page 同 size + 1:1 嵌)
+//   - internalLinks: [{ rect, dest }]   文件內部連結(目錄跳頁、註腳)
+//   - items: [{ str, bbox }]            原文 text item(bbox canvas 座標,同 layout-analyzer 的座標系),
+//                                       供 expandBoxToCoverItems 擴遮罩範圍
+//   - blockColors / colorsFinal         底色 / 字色取樣結果(見下)
+//   - rotation / viewportTransform      /Rotate 頁把 overlay 轉回使用者座標系用
+// 粗體不在這裡判:走 block.styleSegments → translationSegments(items 不帶字重)
 // ---- 底色 / 字色影像取樣（彩色底白遮罩修法，2026-09-05）----
 // 不從 PDF 繪圖指令抓顏色：文字色要追 operator list 的 fill 狀態再對回 text item，底色更是圖形 /
 // 影像沒有欄位可查。改把原頁以 PDF.js render 到離屏 canvas，對每個要翻的 block：

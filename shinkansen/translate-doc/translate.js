@@ -2,7 +2,8 @@
 //
 // 職責：
 //   1. 從版面 IR 收集所有「送翻譯」類 block(SPEC §17.4.4)
-//   2. 切 chunk(DOC_CHUNK_SIZE = 20；使用者可在文件翻譯設定調每批段數)
+//   2. 切 chunk(每批段數由呼叫端傳 options.batchSize = 文件翻譯設定「每批段數」,預設 50;
+//      沒傳或不合法才退回 DOC_CHUNK_SIZE = 20)
 //   3. 逐 chunk 透過 chrome.runtime.sendMessage 送 background 的文件翻譯 handler
 //      (Gemini = TRANSLATE_DOC_BATCH / custom provider = TRANSLATE_DOC_BATCH_CUSTOM)
 //   4. 結果寫回 IR(每 block.translation / .translationStatus / .translationError)
@@ -10,7 +11,7 @@
 //
 // 不在這裡：
 //   - preset 選擇(由 caller 傳入 modelOverride)
-//   - 段落級 retry UI(reader.js / index.js)
+//   - 失敗段落重試的 UI 與入口(reader.js retryAllFailed / index.js;送翻仍走本檔 translateDocument)
 
 import { TRANSLATABLE_TYPES } from './block-types.js';
 import { normalizeNameSeparators } from './epub-engine.js';
@@ -26,7 +27,8 @@ const bgErrMsg = (response) => {
   return (response && response.error) || '';
 };
 
-// 跟 content.js 共用相同 chunk size，行為一致(token cost / cache 命中規則一致)
+// 呼叫端沒傳 batchSize 時的退路(與網頁翻譯的預設每批段數相同)。正式流程由 index.js
+// resolveDocBatchSize 傳入設定值(預設 50)
 export const DOC_CHUNK_SIZE = 20;
 
 // ── batch 級輸出語言驗證（v2.0.52）──────────────────────────────
@@ -35,6 +37,13 @@ export const DOC_CHUNK_SIZE = 20;
 // 本檔的 batch 級檢查是最後防線——chunk 層 fallback 正常情況下已自動治癒，
 // 這裡攔到代表逐段 fallback 也翻錯，才標整批 failed。
 export { detectOutputLangMismatch as detectDocBatchLangMismatch } from '../lib/system-instruction.js';
+
+// 用量紀錄的網址 scheme：書籍式文件以 kind 當 scheme，PDF（kind 缺省）與未知維持 pdf。
+// 清單要與 index.js BOOK_DOC_KINDS 同步——漏掉的 kind 會被記成 pdf://（Word 檔曾記成 pdf://x.docx）
+const USAGE_SCHEME_KINDS = new Set(['epub', 'txt', 'md', 'html', 'subtitle', 'docx']);
+export function usageUrlScheme(kind) {
+  return USAGE_SCHEME_KINDS.has(kind) ? kind : 'pdf';
+}
 
 async function sha1Hex(text) {
   const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
@@ -433,8 +442,8 @@ export async function translateDocument(doc, options = {}) {
   // 全 cache hit 場景 background 端 shouldSkipUsageRecord 會自動跳過，不污染列表
   try {
     const filename = (doc.meta && doc.meta.filename) || 'unknown.pdf';
-    // 書籍式文件（epub / txt / md / html / subtitle）以 kind 當 scheme,PDF 與未知維持 pdf
-    const urlScheme = ['epub', 'txt', 'md', 'html', 'subtitle'].includes(doc.kind) ? doc.kind : 'pdf';
+    // 書籍式文件（epub / txt / md / html / subtitle / docx）以 kind 當 scheme,PDF 與未知維持 pdf
+    const urlScheme = usageUrlScheme(doc.kind);
     await chrome.runtime.sendMessage({
       type: 'LOG_USAGE',
       payload: {
@@ -853,6 +862,48 @@ export function parseMarkedTranslation(text, linkUrls) {
 // 巢狀:bold > italic > link(對齊 buildMarkedText / parseMarkedTranslation 設計)。
 // 解析失敗一律 fallback 整段 plain regular,不 throw。
 
+// 連結網址裡的括號（2026-12-24 code review F-4）：原本解析端找「第一個 )」當網址結尾，
+// 網址本身含括號（百科條目常見的 …/wiki/Foo_(bar)）往返一次就被截斷成 …/wiki/Foo_(bar，
+// 剩下的「)」變成譯文文字。規則：
+//   - 括號成對的網址原樣寫，解析端數括號深度找結尾
+//   - 括號不成對的網址寫成 <網址>，解析端讀到 > 為止
+//   - 兩者都表達不了（不成對又含 < >）才原樣寫，行為同舊版
+function parensBalanced(url) {
+  let depth = 0;
+  for (const ch of url) {
+    if (ch === '(') depth++;
+    else if (ch === ')') { depth--; if (depth < 0) return false; }
+  }
+  return depth === 0;
+}
+function markdownLinkDest(url) {
+  if (parensBalanced(url) && !url.startsWith('<')) return url;
+  if (!/[<>\n]/.test(url)) return `<${url}>`;
+  return url;
+}
+// 從 text[start]（「](」之後）讀連結網址；回 { url, end }（end = 結尾「)」的位置）或 null
+function readMarkdownLinkDest(text, start) {
+  if (text[start] === '<') {
+    const gt = text.indexOf('>', start + 1);
+    if (gt > start && text[gt + 1] === ')' && !text.slice(start + 1, gt).includes('\n')) {
+      return { url: text.slice(start + 1, gt), end: gt + 1 };
+    }
+  }
+  let depth = 0;
+  for (let j = start; j < text.length; j++) {
+    const ch = text[j];
+    if (ch === '\n') break;
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      if (depth === 0) return { url: text.slice(start, j), end: j };
+      depth--;
+    }
+  }
+  // 括號沒收齊（使用者手打的不成對網址）：退回舊行為，第一個「)」當結尾
+  const closeP = text.indexOf(')', start);
+  return closeP > start ? { url: text.slice(start, closeP), end: closeP } : null;
+}
+
 /**
  * Block.translationSegments → markdown 字串供編輯頁 textarea 顯示。
  * @param {Array<{text:string, isBold:boolean, isItalic:boolean, linkUrl:string|null}>} segments
@@ -862,7 +913,7 @@ export function segmentsToMarkdown(segments) {
   if (!Array.isArray(segments) || segments.length === 0) return '';
   return segments.map((s) => {
     let t = s.text || '';
-    if (s.linkUrl) t = `[${t}](${s.linkUrl})`;
+    if (s.linkUrl) t = `[${t}](${markdownLinkDest(s.linkUrl)})`;
     if (s.isItalic) t = `*${t}*`;
     if (s.isBold) t = `**${t}**`;
     return t;
@@ -916,14 +967,14 @@ export function markdownToSegments(text) {
     if (text[i] === '[') {
       const close = text.indexOf(']', i + 1);
       if (close > i && text[close + 1] === '(') {
-        const closeP = text.indexOf(')', close + 2);
-        if (closeP > close + 1) {
+        const dest = readMarkdownLinkDest(text, close + 2);
+        if (dest) {
           flush();
           const linkText = text.slice(i + 1, close);
-          const url = text.slice(close + 2, closeP);
+          const url = dest.url;
           pushSeg(linkText, isBold, isItalic, url);
           if (!linkUrls.includes(url)) linkUrls.push(url);
-          i = closeP + 1;
+          i = dest.end + 1;
           continue;
         }
       }
@@ -933,6 +984,31 @@ export function markdownToSegments(text) {
   }
   flush();
   return { segments, linkUrls };
+}
+
+/**
+ * 把「重試失敗段落」的結果併回上一輪的翻譯摘要（2026-12-24 code review F-7）。
+ * 摘要是主翻譯當下的快照；重試走另一次 translateDocument，原本結果沒有併回來——翻譯紀錄的
+ *「已翻譯」停在重試前的數字，重試花的 token / 費用也不在摘要裡。
+ * translatedBlocks 是「處理過」的段數（含失敗），重試不改；失敗數扣掉重試成功的段數。
+ * @param {TranslateSummary} summary 上一輪摘要（不修改，回新物件）
+ * @param {{ success?: number, summary?: TranslateSummary|null }} retry retryAllFailed 的結果
+ * @returns {TranslateSummary}
+ */
+export function mergeRetryIntoSummary(summary, retry) {
+  if (!summary) return summary;
+  const success = Math.max(0, Number(retry?.success) || 0);
+  const rs = retry?.summary || {};
+  const add = (k) => (Number(summary[k]) || 0) + (Number(rs[k]) || 0);
+  return {
+    ...summary,
+    failedBlocks: Math.max(0, (Number(summary.failedBlocks) || 0) - success),
+    cacheHits: add('cacheHits'),
+    cumulativeInputTokens: add('cumulativeInputTokens'),
+    cumulativeBilledInputTokens: add('cumulativeBilledInputTokens'),
+    cumulativeOutputTokens: add('cumulativeOutputTokens'),
+    cumulativeCostUSD: Number(add('cumulativeCostUSD').toFixed(6)),
+  };
 }
 
 /**

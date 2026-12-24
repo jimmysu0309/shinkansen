@@ -76,7 +76,9 @@ export function decodeXmlEntities(s) {
       default: {
         const hex = /^&#x/i.test(m);
         const code = parseInt(m.slice(hex ? 3 : 2, -1), hex ? 16 : 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+        // 超出 Unicode 範圍（> 0x10FFFF）的數值實體 String.fromCodePoint 會丟 RangeError，
+        // 整份文件解析失敗——不合法的實體原樣保留
+        return (Number.isFinite(code) && code >= 0 && code <= 0x10FFFF) ? String.fromCodePoint(code) : m;
       }
     }
   });

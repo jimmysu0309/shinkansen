@@ -169,7 +169,9 @@
     const tgtEl = DRIVE.overlayTgtEl;
     const srcEl = DRIVE.overlaySrcEl;
     if (!tgtEl) return;
-    const idx = _findActiveEntryIdx();
+    // 字幕翻譯關著（選單開關 / 全域設定 / 讓位）時一律不畫譯文：entries 留著不清，重開時直接接回。
+    // 原本這裡不看開關，關掉後浮層照樣跟著播放位置顯示譯文
+    const idx = _autoTranslateEnabled ? _findActiveEntryIdx() : -1;
     if (idx === DRIVE.currentEntryIdx) return;
     DRIVE.currentEntryIdx = idx;
 
@@ -609,7 +611,38 @@
   // 暴露給 spec 用（drive captions pipeline regression：重入 guard / entry 對齊 / engine latch）
   SK._driveHandleCaptionsMessage = _handleCaptionsMessage;
   SK._driveSetEngine = (v) => { _engine = _normalizeDriveEngine(v); };
-  SK._driveSetAutoTranslate = (v) => { _autoTranslateEnabled = !_stoodDown && v !== false; };
+  // 本分頁字幕翻譯開關的單一入口（與 content-x.js _setAutoTranslate 同語意）。三個來源共用：
+  // 全域設定變更（storage.onChanged）、工具列圖示選單（SET_TAB_SUBTITLE）、regression spec。
+  // 原本三處各自直接改旗標：關掉時浮層不會收、翻到一半關掉再開時剩下的批次沒人接手。
+  // 回傳是否有變動
+  function _setAutoTranslate(enabled) {
+    const next = !_stoodDown && !!enabled;
+    if (next === _autoTranslateEnabled) return false;
+    _autoTranslateEnabled = next;
+    // 讓下一幀 _renderActiveCue 必走完整路徑：關 → 清掉畫面上的譯文；開 → 立刻畫回目前這句
+    DRIVE.currentEntryIdx = -2;
+    if (next) _resumePendingBatches();
+    return true;
+  }
+
+  // 重開時接著翻：關閉當下還沒派出去的批次停在 pending（shouldStop 擋下），失敗的批次也一併重試。
+  // 只接「目前這條字幕軌」的批次狀態——換軌 / 判定不需翻 / 讓位都會讓 runId 往前，舊狀態不可再跑。
+  // 還有一輪在跑（關掉後馬上重開、在途批次還沒回來）時不另起一輪：那一輪的 worker 回來後
+  // 看到開關已開會自己繼續取下一批
+  function _resumePendingBatches() {
+    const st = DRIVE._batchState;
+    if (!st || DRIVE._batchRunId !== DRIVE.runId || DRIVE._batchRunning) return;
+    // 關閉期間使用者若重按過 CC，播放器原生字幕會是開著的；譯文浮層要接回來，原生字幕再關一次
+    _disablePlayerCaptions();
+    SK.ASR.reviveFailedBatches(st, { resetAttempts: true });
+    if (!st.some(b => b.status === 'pending')) return;
+    SK.sendLog('info', 'drive', 'autoTranslate re-enabled — resuming pending batches', { batches: SK.ASR.summarizeBatchState(st) });
+    _runPendingBatches(DRIVE._lastCaptionsFp).catch(err => {
+      SK.sendLog('warn', 'drive', 'resume pending batches exception', { error: err?.message || String(err) });
+    });
+  }
+
+  SK._driveSetAutoTranslate = (v) => _setAutoTranslate(v !== false);
   // 讓位給同頁另一份較高版 Shinkansen（content-ns.js _instanceStandDown 呼叫）：停掉進行中的批次
   //（runId +1 讓回來的結果被丟棄）、清掉已畫的譯文；之後設定變更 / 選單開關都不再重新啟用
   let _stoodDown = false;
@@ -656,17 +689,16 @@
       // 只在全域開關本身新舊值不同時才套到本分頁：ytSubtitle 是整包寫入，調字幕大小、換引擎
       // 等其他欄位也會觸發這裡，照 newValue 無條件套用會把使用者用選單切的「本分頁開關」蓋回全域值
       const globalChanged = (newVal.autoTranslate !== false) !== ((changes.ytSubtitle.oldValue || {}).autoTranslate !== false);
-      const nextEnabled = !_stoodDown && newVal.autoTranslate !== false;
-      if (globalChanged && nextEnabled !== _autoTranslateEnabled) {
-        _autoTranslateEnabled = nextEnabled;
-        SK.sendLog('info', 'drive', 'autoTranslate setting changed', { enabled: nextEnabled });
-      }
+      // 引擎 / 模型先更新，再套開關：重開時接著翻的那一輪要用新設定
       const nextEngine = _normalizeDriveEngine(newVal.engine);
       if (nextEngine !== _engine) {
         _engine = nextEngine;
         SK.sendLog('info', 'drive', 'engine setting changed', { engine: nextEngine });
       }
       _ytModel = newVal.model || '';
+      if (globalChanged && _setAutoTranslate(newVal.autoTranslate !== false)) {
+        SK.sendLog('info', 'drive', 'autoTranslate setting changed', { enabled: _autoTranslateEnabled });
+      }
     }
     // v2.0.85:bilingual 即時切換改監聽 displayMode(與 content-youtube.js 同款導出)
     if (changes.displayMode) {
@@ -811,8 +843,9 @@
   // 頁捲動,所以維持 per-frame。但 v1.10.39(code review 2026-06-09 M2)補兩道收斂:
   //   1. orphan content script(extension reload)→ 自我停止,避免空轉耗電(同 M1 / safeSendMessage 偵測法)
   //   2. 防重複啟動(_init 萬一被呼叫多次也只跑一條 loop)
-  // 註:不在 _autoTranslateEnabled=false 時暫停——暫停後需可靠的 resume 觸發,風險高於
-  //     收益(Drive 是 niche 路徑),故只收斂「永遠回不來」的 orphan 情境。
+  // 註:不在 _autoTranslateEnabled=false 時暫停 loop——暫停後需可靠的 resume 觸發,風險高於
+  //     收益(Drive 是 niche 路徑),故只收斂「永遠回不來」的 orphan 情境。關閉期間 loop 照跑,
+  //     由 _renderActiveCue 自己不畫譯文。
   function _startRenderLoop() {
     if (DRIVE.renderLoopRunning) return; // 已在跑,不重複啟動
     DRIVE.renderLoopRunning = true;
@@ -837,10 +870,8 @@
       return;
     }
     if (message?.type === 'SET_TAB_SUBTITLE') {
-      const next = !_stoodDown && !!message.payload?.enabled;
-      if (next !== _autoTranslateEnabled) {
-        _autoTranslateEnabled = next;
-        SK.sendLog('info', 'drive', 'autoTranslate toggled for this tab', { enabled: next });
+      if (_setAutoTranslate(!!message.payload?.enabled)) {
+        SK.sendLog('info', 'drive', 'autoTranslate toggled for this tab', { enabled: _autoTranslateEnabled });
       }
       sendResponse({ enabled: _autoTranslateEnabled });
     }

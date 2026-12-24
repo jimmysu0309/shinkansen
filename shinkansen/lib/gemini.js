@@ -208,6 +208,31 @@ function classifyGemini429(bodyJson) {
 }
 
 /**
+ * 串流路徑（translateBatchStream）把「API 回報的錯誤」轉成 Error，分類與 non-streaming 的
+ * fetchWithRetry + translateChunk 對齊（串流不重試，所以只取「最後一次嘗試」那段規則）：
+ *   - 429：走 classifyGemini429——爆每日配額丟 DailyQuotaExceededError；其餘 API 有給訊息就原樣
+ *     傳遞，沒給才用 http429 code（帶維度）
+ *   - 其他：API 的 error.message 原樣傳遞；沒有才退回「HTTP 狀態 + 回應前 200 字」
+ * 兩個來源共用：HTTP 狀態非 2xx 的回應 body、以及 HTTP 200 開始串流後才在 SSE 事件裡帶的 error 物件。
+ * @param {number|undefined} status HTTP 狀態（SSE 事件用 error.code）
+ * @param {object|null} bodyJson 解析後的回應（含 error 欄位）；不是 JSON 時為 null
+ * @param {string} rawText 回應原文（bodyJson 為 null 時給 preview 用）
+ */
+function geminiStreamApiError(status, bodyJson, rawText = '') {
+  const apiErr = bodyJson?.error;
+  const apiMsg = typeof apiErr?.message === 'string' && apiErr.message ? apiErr.message : '';
+  if (status === 429 || apiErr?.code === 429 || apiErr?.status === 'RESOURCE_EXHAUSTED') {
+    const cls = classifyGemini429(bodyJson);
+    if (cls.fatal) return cls.fatal;
+    if (apiMsg) return new Error(apiMsg);
+    return codedError('http429', { dim: cls.dimension || 'unknown' }, `HTTP 429(${cls.dimension || '未知維度'})`);
+  }
+  if (apiMsg) return new Error(apiMsg);
+  const preview = String(rawText || '').slice(0, 200);
+  return new Error(`Gemini API HTTP ${status ?? 'error'}${preview ? ': ' + preview : ''}`);
+}
+
+/**
  * v0.69: 術語表擷取 — 從壓縮過的文章摘要中提取專有名詞對照表。
  * v0.70: 改為直接 fetch + AbortController（不走 fetchWithRetry），
  *        因為術語表是 best-effort，不需要重試，且必須在有限時間內回應。
@@ -872,8 +897,16 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
   if (!resp.ok) {
     let errText = '';
     try { errText = await resp.text(); } catch (_) {}
-    await debugLog('error', 'api', 'gemini stream HTTP error', { status: resp.status, error: errText.slice(0, 200) });
-    throw new Error(`Gemini API HTTP ${resp.status}${errText ? ': ' + errText.slice(0, 200) : ''}`);
+    let errJson = null;
+    try { errJson = JSON.parse(errText); } catch (_) { /* 非 JSON（HTML 錯誤頁等）→ 走原文 preview */ }
+    await debugLog('error', 'api', 'gemini stream HTTP error', {
+      status: resp.status,
+      dimension: resp.status === 429 ? extractQuotaDimension(errJson) : undefined,
+      error: errJson?.error?.message || errText.slice(0, 200),
+    });
+    // 原本一律丟「Gemini API HTTP <狀態>: <原始 JSON 前 200 字>」，429 不分維度、每日配額用盡也
+    // 看不出來；改走與 non-streaming 相同的分類（code review 2026-12-24 B-4）
+    throw geminiStreamApiError(resp.status, errJson, errText);
   }
 
   const reader = resp.body.getReader();
@@ -885,6 +918,7 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
   let lastUsage = emptyUsage();
   let finishReason = 'unknown';
   let blockReason = null;
+  let streamApiError = null; // SSE 事件帶 error 物件時記在這裡，讀取迴圈看到就丟出（見 processEvent）
 
   // 增量 emit segment:每收到完整 DELIMITER 就 emit 前一段。流結束時 emit 最後一段。
   // 占位符可能切在 chunk 中間(例如 `⟦/0⟧` 切成 `⟦/0` 跟 `⟧`),但 DELIMITER 是
@@ -913,6 +947,14 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
       json = JSON.parse(dataStr);
     } catch (_) {
       return;  // 以空行切出的 event 才會走到這裡，非 JSON 代表該 event 本身異常（註解 / 心跳等），跳過
+    }
+
+    // HTTP 200 開始串流後才出錯時，錯誤是放在 SSE 事件裡的 error 物件（沒有 candidates）。
+    // 原本這種事件被當成「沒有文字」略過，最後落成「回傳空內容」或把半截譯文當成完整結果；
+    // 改成回報 API 給的真正錯誤（已收到的用量由外層 catch 掛上 err.usage）
+    if (json?.error && typeof json.error === 'object') {
+      streamApiError = geminiStreamApiError(json.error.code, json);
+      return;
     }
 
     const candidate = json?.candidates?.[0];
@@ -953,6 +995,7 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
         const eventBlock = buffer.slice(0, m.index);
         buffer = buffer.slice(m.index + m[0].length);
         processEvent(eventBlock);
+        if (streamApiError) throw streamApiError;
       }
     }
     // 串流結束：沖出解碼器裡還沒吐完的位元組，並處理最後一個沒有以空行結尾的 event。
@@ -962,6 +1005,7 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
     const tail = buffer.replace(/[\r\n]+$/, '');
     buffer = '';
     if (tail) processEvent(tail);
+    if (streamApiError) throw streamApiError;
   } catch (err) {
     // 中途失敗 / 使用者取消時，SSE 已解析出的 usage(每個 event 都帶 usageMetadata)
     // 是已付費 token——掛在 err.usage 讓呼叫端記帳(對齊 translateBatch 的

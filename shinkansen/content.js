@@ -445,6 +445,11 @@
 
   let rescanAttempts = 0;
   let rescanTimer = null;
+  // 延遲 rescan 的「輪次」：cancelRescan（還原 / 換頁 / 新一輪翻譯重排）時 +1。
+  // rescanTick 在 await 翻譯期間若被取消又重排，舊的那次 tick 回來後不得再動
+  // rescanAttempts / rescanTimer——否則會蓋掉新一輪的 timer（舊 timer 失去控制、
+  // 變成第二條 rescan 鏈）並把新一輪的次數往前推
+  let rescanGeneration = 0;
 
   // v1.10.46(批次 2-4):rescan 注入路徑的 abort 訊號。
   // rescanTick(本檔)/ spaObserverRescan(content-spa.js)呼叫 translateUnitsByProvider
@@ -475,6 +480,8 @@
   let rescanInFlight = new Map();  // key → 擁有該 unit 的那一輪 run promise
   const rescanUnitKey = (u) => (u && u.kind === 'fragment' ? u.startNode : u && u.el) || null;
   SK._getRescanInFlightSize = () => rescanInFlight.size;
+  // regression spec 用：延遲 rescan 目前累計的次數
+  SK._getRescanAttempts = () => rescanAttempts;
 
   SK.abortRescanRuns = function abortRescanRuns() {
     if (rescanAbortController) {
@@ -490,6 +497,7 @@
       rescanTimer = null;
     }
     rescanAttempts = 0;
+    rescanGeneration += 1;
   };
 
   function scheduleRescanForLateContent() {
@@ -500,6 +508,7 @@
   async function rescanTick() {
     rescanTimer = null;
     if (!STATE.translated) return;
+    const myGeneration = rescanGeneration;
     // v1.8.5: 「只翻文章開頭」啟用時，延遲 rescan 不掃新段落 — 使用者明確只想要文章開頭。
     if (STATE.partialModeActive) {
       SK.sendLog('info', 'translate', 'partialMode: skip rescan');
@@ -520,6 +529,8 @@
         SK.sendLog('warn', 'translate', 'rescan failed', { error: err.message });
       }
     }
+    // await 期間被取消 / 重排過（還原後又翻譯時 STATE.translated 會回到 true，上面那條擋不住）
+    if (myGeneration !== rescanGeneration) return;
     rescanAttempts += 1;
     if (rescanAttempts < SK.RESCAN_DELAYS_MS.length) {
       rescanTimer = setTimeout(rescanTick, SK.RESCAN_DELAYS_MS[rescanAttempts]);
@@ -1009,6 +1020,15 @@
         }
         signal.addEventListener('abort', abortHandler, { once: true });
       }
+      // 串流結束（成功 / 失敗 / 逾時 / 呼叫端 cleanup）就解除 abort listener。
+      // rescan 路徑傳進來的是長壽的 rescan signal（SK.getRescanSignal，還原或換頁才 abort）：
+      // 不解除的話，無限捲動頁每一輪串流 rescan 都留下一個握住該批 DOM 節點的 closure，
+      // 之後一 abort 還會由所有殘留 handler 各送一次 STREAMING_ABORT。
+      // abort 本身觸發的那次由 { once: true } 自動解除，這裡重複 remove 無副作用
+      const detachAbortListener = () => {
+        if (signal) signal.removeEventListener('abort', abortHandler);
+      };
+      donePromise.then(detachAbortListener, detachAbortListener);
 
       const onMessage = (message) => {
         if (!message || message.payload?.streamId !== streamId) return;
@@ -1170,7 +1190,7 @@
         new Promise((r) => setTimeout(() => r({ kind: 'timeout' }), FIRST_CHUNK_TIMEOUT_MS)),
       ]);
 
-      return { firstChunkOrTimeout, donePromise, streamId, cleanup: () => { _clearIdleWatchdog(); try { browser.runtime.onMessage.removeListener(onMessage); } catch (_) {} } };
+      return { firstChunkOrTimeout, donePromise, streamId, cleanup: () => { _clearIdleWatchdog(); detachAbortListener(); try { browser.runtime.onMessage.removeListener(onMessage); } catch (_) {} } };
     };
 
     // ─── 簡繁本地轉換執行 ─────────────────────────────
@@ -2005,14 +2025,17 @@
           ignorePartialMode: !!options.ignorePartialMode,
           done, failures: failures.length,
         });
-        SK.showToast('success', successMsg, {
-          progress: 1,
-          stopTimer: true,
-          detail,
-          updateNotice,
-          welcomeNotice,
-          action,
-        });
+        // 上面兩個 await 之後這一輪可能已失效（見 isRunStale）——失效就不跳成功 toast
+        if (!isRunStale(myAbortController)) {
+          SK.showToast('success', successMsg, {
+            progress: 1,
+            stopTimer: true,
+            detail,
+            updateNotice,
+            welcomeNotice,
+            action,
+          });
+        }
         }
       }
 
@@ -2046,6 +2069,8 @@
         }).catch(() => {});
       }
 
+      // 用量照記（token 已花），但失效的舊輪不得替已交出去的頁面排 rescan / 啟動 SPA observer
+      if (isRunStale(myAbortController)) return;
       scheduleRescanForLateContent();
       SK.startSpaObserver();
     } catch (err) {
@@ -2224,6 +2249,16 @@
       STATE.translatingConvertOnly = false;
       STATE.abortController = null;
     }
+  }
+
+  // 成功收尾途中的 await（讀 storage 組更新 / 歡迎提示）回來後，重驗這一輪的成果還在不在。
+  // 這時 STATE.translated 已是 true、STATE.translating 也還是 true，await 期間頁面可能被交出去：
+  //   - 使用者再按一次翻譯 → 走 restorePage 還原（不 abort，STATE.translated 回到 false）
+  //   - SPA 換頁 reset / 取消 → abort 這一輪，且 / 或 STATE.abortController 換人
+  // 舊輪若照常往下走，會在「已還原」之後又跳成功 toast，並對已是原文的頁面排 rescan、
+  // 啟動 SPA observer。呼叫點都在本輪把 STATE.translated 設為 true 之後
+  function isRunStale(myAC) {
+    return myAC.signal.aborted || STATE.abortController !== myAC || !STATE.translated;
   }
 
   // 在「只被簡繁本地轉換」的頁面上開的整頁翻譯（translatePage / translatePageGoogle 的
@@ -2777,6 +2812,8 @@
         // v1.6.5: 同時帶 welcome notice
         const updateNotice = await SK.maybeBuildUpdateNotice();
         const welcomeNotice = await SK.maybeBuildWelcomeNotice();
+        // 同 Gemini 路徑：await 之後這一輪可能已失效（見 isRunStale），失效就整段收尾都不做
+        if (isRunStale(myAbortController)) return;
         SK.showToast('success', successMsg, {
           progress: 1,
           stopTimer: true,

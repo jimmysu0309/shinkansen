@@ -1008,8 +1008,9 @@ const messageHandlers = {
             { frameId: 0 },
           );
         } catch (e) {
-          // top frame 可能還沒 listener(commit 2 才接），這層先記 log
-          debugLog('info', 'drive', 'top frame relay no listener (expected pre-commit-2)', {
+          // top frame 的 content-drive.js 還沒掛上 listener（頁面剛載入 / 分頁已導走）時 sendMessage
+          // 會 reject；字幕資料這一輪送不到，只記 log，不當成 handler 失敗
+          debugLog('info', 'drive', 'top frame relay failed (no listener in top frame)', {
             error: e?.message || String(e),
           });
         }
@@ -1054,8 +1055,8 @@ const messageHandlers = {
         + (extraPrompt ? '\n\n' + extraPrompt : '')
         + DOC_INLINE_MARKER_INSTRUCTION;
       const overrides = { systemInstruction: effectivePrompt };
-      // v2.0.53:文件批次逾時 120s——每批可達 50 段長文,輸出遠超網頁翻譯的 15s
-      // 假設(日文書實例:850 段逾時失敗,abort 的請求 Google 端照樣計費)。
+      // v2.0.53：文件批次逾時 120s——每批可達 50 段長文，輸出遠超網頁翻譯的預設逾時
+      //（FETCH_TIMEOUT_MS，現為 45s；當時是 15s。日文書實例：850 段逾時失敗，abort 的請求 Google 端照樣計費）。
       // 逾時重試降為 1 次:120s 還逾時代表批太大,重複燒同尺寸請求 = 4 倍計費
       // 0 產出,交 translate-doc/translate.js 對切重試縮批處理
       overrides.fetchTimeoutMs = DOC_FETCH_TIMEOUT_MS;
@@ -1503,7 +1504,8 @@ const messageHandlers = {
   QUERY_USAGE_PAGE: {
     async: true,
     // device：'all' 或裝置 id ＝跨裝置合併結果；沒帶＝只看本機（沒連結伺服器時都走這條）
-    handler: async (payload) => {
+    handler: async (payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('QUERY_USAGE_PAGE: sender not allowed');
       if (!payload?.device) return usageDB.queryUsagePage(payload || {});
       const { records, devices, error } = await usageSync.queryDevices(payload);
       return { ...usageDB.pageFromRecords(records, payload), devices, syncError: error };
@@ -1511,7 +1513,8 @@ const messageHandlers = {
   },
   EXPORT_USAGE_CSV: {
     async: true,
-    handler: async (payload) => {
+    handler: async (payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('EXPORT_USAGE_CSV: sender not allowed');
       if (!payload?.device) return { csv: await usageDB.exportCSV(payload || {}) };
       const { records, error } = await usageSync.queryDevices(payload);
       if (error) throw new usageSync.UsageSyncError(error.code, error.message); // 不要匯出一份默默少了其他裝置的檔案
@@ -1519,10 +1522,14 @@ const messageHandlers = {
     },
   },
   // ─── 跨裝置用量（lib/usage-sync.js）──────────────────────
-  // 三則會改設定 / 對外連線，只收擴充功能自己的頁面
+  // 這一組（含上面的 QUERY_USAGE_PAGE / EXPORT_USAGE_CSV、下面的 CLEAR_USAGE）只有設定頁會用，
+  // 內容是整份用量明細 / 伺服器連結狀態，或會改設定 / 對外連線 / 刪資料 → 只收擴充功能自己的頁面
   USAGE_SYNC_STATUS: {
     async: true,
-    handler: async () => ({ status: await usageSync.getSyncStatus() }),
+    handler: async (_payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('USAGE_SYNC_STATUS: sender not allowed');
+      return { status: await usageSync.getSyncStatus() };
+    },
   },
   USAGE_SYNC_CONNECT: {
     async: true,
@@ -1572,7 +1579,8 @@ const messageHandlers = {
   },
   CLEAR_USAGE: {
     async: true,
-    handler: (payload) => {
+    handler: (payload, sender) => {
+      if (!isExtensionPageSender(sender)) throw new Error('CLEAR_USAGE: sender not allowed');
       return payload?.beforeTimestamp
         ? usageDB.clearBefore(payload.beforeTimestamp)
         : usageDB.clearAll();
@@ -1697,7 +1705,7 @@ function _sweepAbortTombstones() {
 // v1.8.14: streaming 期間 SW keep-alive。
 // v1.8.20: 改用 chrome.alarms — setInterval 在 SW 真被收回時整個被銷毀，等於 keep-alive 本身死亡；
 // alarms 是持久排程，SW 收回後到觸發點仍會被喚醒繼續續命。
-// 設計：0.4 分鐘（24 秒）觸發一次，由 onAlarm 排程下一次，直到 inFlightStreams 清空才停。
+// 設計：0.5 分鐘（30 秒，alarms 的最短間隔）觸發一次，由 onAlarm 排程下一次，直到 inFlightStreams 清空才停。
 const _STREAM_KEEPALIVE_ALARM = 'shinkansen-stream-keepalive';
 const _STREAM_KEEPALIVE_PERIOD_MIN = 0.5; // Chrome alarms 最低 0.5 分鐘 = 30 秒
 function _startStreamKeepAlive() {
@@ -1875,9 +1883,6 @@ async function handleTranslateStream(payload, sender, streamId, tabId, opts = {}
     return;
   }
 
-  // v2.0.78：發 fetch 前查 abort tombstone——abort 落在「ack → 這裡」的窗口時在此
-  // 攔截，不打 API（整批照打 = 已付費 usage 無人記帳）。推 STREAMING_ABORTED 讓
-  // 尚未移除 listener 的 content 端也能收尾（已移除則訊息自然丟棄）
   // v2.0.78：發 fetch 前查 abort tombstone——abort 落在「ack → 這裡」的窗口時在此
   // 攔截，不打 API（整批照打 = 已付費 usage 無人記帳）。推 STREAMING_ABORTED 讓
   // 尚未移除 listener 的 content 端也能收尾（已移除則訊息自然丟棄）
@@ -2705,7 +2710,7 @@ browser.commands.onCommand.addListener(async (command) => {
 });
 
 // 「送到 Instapaper」摘要固定走 Gemini Flash Lite(最便宜),與使用者主翻譯引擎無關
-//(CLAUDE.md §17:不可用 2.5 系列)。
+//（模型最低基準是 Gemini 3 Flash Lite）。
 const INSTAPAPER_SUMMARY_MODEL = 'gemini-3.1-flash-lite';
 
 // 產生 Instapaper 摘要(popup 與 Alt+I 兩條路徑共用,單一資料源)。

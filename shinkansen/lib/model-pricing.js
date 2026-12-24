@@ -10,9 +10,9 @@
 // Google 改價時內建表會過時,使用者可在「Gemini 分頁 → 模型計價」逐模型覆蓋。
 // getPricingForModel 簽名加 settings 參數,先查 override 再 fallback 內建。
 //
-// v1.9.2:加入 cachedDiscount(0-1,cache 命中省下的比例)。Gemini 2.5+ 起 implicit
-// cache 命中折扣為 90%(命中部分付 10%)→ 預設 0.90。早於 v1.9.2 的版本硬編 0.75
-// (Gemini 2.0 時代),會讓 cache 命中部分被高估 1.5×。input/output 與 cachedDiscount
+// v1.9.2：加入 cachedDiscount（0-1，cache 命中省下的比例）。Gemini 3 系列 implicit
+// cache 命中折扣為 90%（命中部分付 10%）→ 預設 0.90。早於 v1.9.2 的版本硬編 0.75
+//（更早世代模型的折扣），會讓 cache 命中部分被高估 1.5×。input/output 與 cachedDiscount
 // 三者於 override 表獨立 fallback——使用者可只覆蓋折扣不覆蓋價格,反之亦然。
 export const DEFAULT_GEMINI_CACHED_DISCOUNT = 0.90;
 

@@ -205,10 +205,29 @@
   // 使用者把按鈕拖到不順手的角落後，到設定關掉再開即重置。初始載入（lastEnabled = null）
   // 不重置，尊重 storage 存的位置；只有 false→true 的轉移才 applyPos(null)+persist。
   let lastEnabled = null;
+  // 重置位置要寫回 storage，但「關掉再開」這個設定變更每個開著的分頁都會收到：
+  // 每個分頁各寫一次的話，分頁一多就在同一瞬間送出等量的 sync 寫入，逼近每分鐘寫入配額。
+  // 只讓「使用者看得到的分頁」當下寫；背景分頁先記著（pendingResetPersist），
+  // 等有別的分頁寫了（onChanged 收到 floatingIconPos → 不必再寫）或自己被切到前景時才補寫。
+  // 畫面上的位置每個分頁都立刻重置，延後的只有寫入
+  let pendingResetPersist = false;
+  function persistResetPos() {
+    if (document.visibilityState === 'visible') {
+      pendingResetPersist = false;
+      persistPos();
+    } else {
+      pendingResetPersist = true;
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!pendingResetPersist || document.visibilityState !== 'visible') return;
+    pendingResetPersist = false;
+    persistPos();
+  });
   function applyEnabled(enabled) {
     if (lastEnabled === false && enabled === true) {
       applyPos(null);     // sanitizePos(null) → 預設位置（右下角）
-      persistPos();
+      persistResetPos();
     }
     lastEnabled = enabled;
     host.style.display = enabled ? 'block' : 'none';
@@ -272,7 +291,9 @@
   }
 
   function persistPos() {
-    try { browser.storage.sync.set({ floatingIconPos: pos }); } catch (_e) {}
+    // try 接同步 throw（擴充功能重新載入後 browser.storage 不存在）；.catch 接非同步
+    // rejection（寫入配額用盡、context 失效）——位置沒存到不影響當下操作，靜默略過
+    try { browser.storage.sync.set({ floatingIconPos: pos }).catch(() => {}); } catch (_e) {}
   }
 
   // ─── 長按選單 ───────────────────────────────────────────────────────────
@@ -664,7 +685,11 @@
     if (changes.floatingIcon) applyEnabled(resolveEnabled(changes.floatingIcon.newValue));
     if (changes.floatingIconOpacity) applyOpacity(changes.floatingIconOpacity.newValue);
     if (changes.floatingIconSize) applySize(changes.floatingIconSize.newValue);
-    if (changes.floatingIconPos) applyPos(changes.floatingIconPos.newValue);
+    if (changes.floatingIconPos) {
+      // 已有分頁把位置寫進 storage（重置或使用者拖移），本分頁延後的重置寫入作廢
+      pendingResetPersist = false;
+      applyPos(changes.floatingIconPos.newValue);
+    }
   });
 
   // regression spec（isolated world）用：暴露內部 handler 與狀態
@@ -678,6 +703,7 @@
     runPreset,
     toggleYtSubtitle,
     applyEnabled, applyOpacity, applySize, applyPos,
+    hasPendingResetPersist: () => pendingResetPersist,
     resolveEnabled, pickPopupSlot,
     cornerClampTop, CORNER_DEADZONE_PX, isIPadOSEnv,
     openFeaturePanel, openFeaturePanelIframe, closeFeaturePanel, isSafariRuntime,

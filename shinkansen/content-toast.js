@@ -250,7 +250,7 @@
     if (typeof s.toastAutoHide === 'boolean') toastAutoHide = s.toastAutoHide;
     if (typeof s.showProgressToast === 'boolean') showProgressToast = s.showProgressToast;
     if (typeof s.hideZhConvertToast === 'boolean') hideZhConvertToast = s.hideZhConvertToast;
-  });
+  }).catch(() => { /* 讀不到設定（擴充功能重新載入後的殘留頁面等）就維持預設值 */ });
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === 'sync' && changes.toastOpacity) {
       applyToastOpacity(changes.toastOpacity.newValue);

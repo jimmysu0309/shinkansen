@@ -35,6 +35,7 @@
   // v1.8.14: Guard sweep 改用 IntersectionObserver 維護「viewport 附近」的子集,
   // sweep 只走子集而非整份 STATE.translatedHTML。長文(Wikipedia 千段)從每秒
   // 1000 次字串相等比對 + 部分 rect 算降到通常 < 30 個 entry 的子集。
+  // （只有 innerHTML 軌的 sweep 讀這個子集，見 initGuardIntersectionObserver 註解）
   let guardIntersectionObserver = null;
   let guardVisibleSet = null; // Set<Element>,IO callback 維護
 
@@ -415,7 +416,12 @@
   };
 
   // v1.8.14: 把 STATE.translatedHTML 與 STATE.translationCache 的元素全部 observe,
-  // IO callback 維護 guardVisibleSet,sweep 用該 set 做 subset。
+  // IO callback 維護 guardVisibleSet。
+  // 讀 guardVisibleSet 的只有 innerHTML 軌的 sweep（runContentGuardHtml）；雙語軌
+  // （runContentGuardDual）直接走整張 STATE.translationCache、不看這個子集。translationCache
+  // 的元素進了子集後，innerHTML 軌拿它查 STATE.translatedHTML 查不到就跳過——訂閱它們目前
+  // 沒有作用（只讓 _spaDebug 的 guardVisibleSetSize 在雙語頁不為 0，有 spec 拿它當「guard 已就緒」
+  // 的訊號）。要拿掉得連 content-inject.js 雙語路徑的 SK._guardObserveEl 呼叫與那些 spec 一起改
   function initGuardIntersectionObserver() {
     if (guardIntersectionObserver) return;
     if (typeof IntersectionObserver === 'undefined') return; // Safari 舊版 fallback
@@ -1476,8 +1482,9 @@
   // maxWait 保證即使連續滑也至少 SPA_OBSERVER_MAX_WAIT_MS 一次 fire,使用者體感
   // 「滑動期間譯文也會週期性追上」。
   function armSpaObserverRescan() {
-    // v1.9.27 Layer 13:per-host fast profile(X / Threads / Reddit / Mastodon)
-    // 把 1s/2s 縮到 250ms/500ms,對應虛擬化 timeline 邊滑邊讀 UX。SPEC-PRIVATE §25.20。
+    // 時間參數由 SK.getObserverTiming() 決定。它留有「特定站點用較短時間」的分支，但站點清單
+    // （SK.SPA_OBSERVER_FAST_HOSTS）目前是空的——實測縮短後體感更差已撤回（SPEC-PRIVATE §25.20.5），
+    // 所以現在所有站點都走預設的 SPA_OBSERVER_DEBOUNCE_MS / SPA_OBSERVER_MAX_WAIT_MS。
     const timing = (typeof SK.getObserverTiming === 'function')
       ? SK.getObserverTiming()
       : { debounce: SK.SPA_OBSERVER_DEBOUNCE_MS, maxWait: SK.SPA_OBSERVER_MAX_WAIT_MS };
@@ -1805,8 +1812,6 @@
     }
 
     SK.sendLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount}`, { newUnits: newUnits.length });
-    // v1.9.28:watchdog 用 t0 計時(loading toast 顯示 30s 沒結束 → dump 診斷)
-    const _watchdog_t0 = performance.now();
     // 延後顯示 loading toast,避開「cache hit 場景 streaming fast path < 50ms 完成 silent」
     // 造成的 flash:timer 在 translateUnits 結束時 clearTimeout 取消;真送 API 通常 >
     // delay 才會 fire 顯示。
@@ -1831,7 +1836,6 @@
     // 改成只有 onProgress 真的有進度進來時才彈,沒進度進來(SW 沒回應)→
     // 完全不彈 toast → silent timeout 8s 後悄悄收場,user 體感無干擾。
     let loadingShown = false;
-    let watchdogTimer = null;
     // 簡繁本地轉換頁的 rescan 用獨立文案（不使用 AI），見 pickRescanToast 註解
     const isConvertRescan = STATE.translationContext?.provider === 'opencc-local';
     const rescanProgressText = (d, t) => (isConvertRescan
@@ -1841,19 +1845,6 @@
       if (loadingShown || isTinyRescan) return;
       loadingShown = true;
       SK.showToast('loading', rescanProgressText(d, t), { progress: d / t, startTimer: true });
-      // watchdog 在 loading toast 真的顯示後才 schedule(8s timeout 已足夠 cover,watchdog 30s 仍保留作極端 case 紀錄)
-      watchdogTimer = setTimeout(() => {
-        const diag = {
-          rescanId: spaObserverRescanCount,
-          dt: Math.round(performance.now() - _watchdog_t0),
-          prescan: typeof SK._prescanDebug === 'function' ? SK._prescanDebug() : null,
-          spa: typeof SK._spaDebug === 'function' ? SK._spaDebug() : null,
-          stateTranslating: STATE.translating,
-          hasAbort: !!STATE.abortController,
-          newUnitsSample: newUnits.slice(0, 3).map(u => (u.el?.innerText || '').trim().slice(0, 40)),
-        };
-        SK.sendLog('warn', 'spa', 'rescan watchdog: 30s no progress', diag);
-      }, 30000);
     };
     // v1.9.28:onProgress race guard。await return / catch 後 set true,後續
     // SW 殘留 STREAMING_PROGRESS message 觸發的 onProgress 不再蓋 success/error toast。
@@ -1867,6 +1858,9 @@
     // timeout → silent hide toast,不彈 error(避免假錯誤打擾);user 滑回該 viewport
     // 時下一次 SPA mutation 會重新 trigger rescan,by-text reuse 命中即可補上譯文。
     const _RESCAN_TIMEOUT_MS = 8000;
+    // 逾時 timer 留 handle，翻譯先結束（成功或失敗）時清掉——不清的話每輪 rescan 都留一個
+    // 8 秒後才觸發、結果沒人看的 timer
+    let _rescanTimeoutTimer = null;
     try {
       const { done, failures, pageUsage } = await Promise.race([
         SK.translateUnitsByProvider(newUnits, {
@@ -1880,10 +1874,12 @@
             }
           },
         }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('SK_RESCAN_TIMEOUT')), _RESCAN_TIMEOUT_MS)),
+        new Promise((_, rej) => {
+          _rescanTimeoutTimer = setTimeout(() => rej(new Error('SK_RESCAN_TIMEOUT')), _RESCAN_TIMEOUT_MS);
+        }),
       ]);
       _progressClosed = true;
-      if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+      clearTimeout(_rescanTimeoutTimer);
       if (!STATE.translated) return;
       if (done > 0) {
         SK.sendLog('info', 'spa', `SPA observer rescan #${spaObserverRescanCount} done`, { done, failures: failures.length });
@@ -1900,7 +1896,7 @@
       }
     } catch (err) {
       _progressClosed = true;
-      if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+      clearTimeout(_rescanTimeoutTimer);
       if (err.message === 'SK_RESCAN_TIMEOUT') {
         // SW sleep / stream hang 兜底:silent hide,不彈 error toast(假錯誤體感差)。
         // 下一次 SPA mutation 觸發 rescan + by-text reuse 命中可補上。

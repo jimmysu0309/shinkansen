@@ -290,8 +290,8 @@ function _splitForUrlLimit(text, maxEncoded) {
   return pieces.length > 0 ? pieces : [text];
 }
 
-// Google Translate 非官方端點 fetch timeout。15s 對齊 Gemini / OpenAI 主翻譯路徑;
-// Google MT 典型回應 < 1s,設這值純粹是防 hang 的兜底。
+// Google Translate 非官方端點 fetch timeout（本檔獨立的常數，與 Gemini / 自訂模型主翻譯路徑的
+// 逾時無關——那兩條是 LLM 生成，預設 45s / 90s）。Google MT 典型回應 < 1s，設這值純粹是防 hang 的兜底。
 const FETCH_TIMEOUT_MS = 15_000;
 
 /**

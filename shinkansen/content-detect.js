@@ -2005,7 +2005,7 @@
       // 框架 SPAN-wrapped 單詞高亮 / syntax highlight 等場景(這些通常不在
       // INCLUDE_BY_SELECTOR scope 內,所以方案 2 避開了)。
       //
-      // 對主推文(已被 walker Case F 處理過)無影響:line 962 的
+      // 對主推文(已被 walker Case F 處理過)無影響:本迴圈開頭的
       // fragmentExtracted.has(el) early return 已先擋掉。
       if (!fragmentExtracted.has(el)) {
         const selfCs = SK.getCS(el);
@@ -2111,6 +2111,12 @@
       if (isInteractiveWidgetContainer(a)) return;
       if (!SK.isVisible(a)) return;
       if (!isCandidateText(a)) return;
+      // 日期 / 時間戳短串：與 walker acceptNode 同一份判斷（isDateLikeText），補抓 pass 也要套，
+      // 否則同一串日期掛在 <p> 下被跳過、掛在補抓才收得到的 leaf 下卻被送翻
+      if (isDateLikeText(a)) {
+        if (stats) stats.dateLikeCell = (stats.dateLikeCell || 0) + 1;
+        return;
+      }
       // v1.6.9: textContent 取代 innerText（避免 layout reflow）
       const txt = (a.textContent || '').trim();
       if (txt.length < 20) {
@@ -2123,7 +2129,7 @@
           }
         }
         if (_inWidget) {
-          if (!_foreignPage) return;
+          // 走到這裡必是外語頁（非外語頁的短文字 anchor 已在上方 return）
           // 外語頁:自身是 widget trigger（role="button" + 非真實 href）仍 skip
           const _aRole = a.getAttribute('role');
           const _aHref = a.getAttribute('href');
@@ -2166,6 +2172,11 @@
       if (isInteractiveWidgetContainer(d)) return;
       if (!SK.isVisible(d)) return;
       if (!isCandidateText(d)) return;
+      // 日期 / 時間戳短串：同 leaf anchor 補抓，與 walker acceptNode 共用 isDateLikeText
+      if (isDateLikeText(d)) {
+        if (stats) stats.dateLikeCell = (stats.dateLikeCell || 0) + 1;
+        return;
+      }
       // v1.6.9: textContent 取代 innerText
       const txt = (d.textContent || '').trim();
       if (txt.length < 2) return;
@@ -2178,7 +2189,7 @@
       // inline span 短字如 author / time / counter)。結構性通則(visual
       // prominence),不靠 class 黑白名單(對應硬規則 §6 / §8)。
       if (txt.length < 20) {
-        if (_foreignPage && txt.length >= 2) {
+        if (_foreignPage) {
           // 外語頁:widget 容器內的 leaf 依容器大小決定——小型 widget（profile card /
           // Follow button 等可見文字 < 50 字）仍 skip；大型 widget（review block 等
           // 含實質內容）放行
@@ -2402,20 +2413,24 @@
       const el = unit.el;
       if (!el) continue;
       const tag = el.tagName;
+      // fragment 單元只取自己那段文字（SK.unitText，startNode → endNode）：同一容器被 <br>
+      // 切成 N 個 fragment 時，讀容器 innerText 會讓 N 個單元各貢獻同一句（容器的第一句），
+      // 還各做一次整容器 innerText。element 單元維持讀 innerText
+      const unitFullText = () => (unit.kind === 'fragment' ? SK.unitText(unit) : el.innerText?.trim());
 
       if (/^H[1-6]$/.test(tag)) {
-        const txt = el.innerText?.trim();
+        const txt = unitFullText();
         if (txt) parts.push(txt);
         continue;
       }
 
       if (tag === 'FIGCAPTION' || tag === 'CAPTION') {
-        const txt = el.innerText?.trim();
+        const txt = unitFullText();
         if (txt) parts.push(txt);
         continue;
       }
 
-      const fullText = el.innerText?.trim();
+      const fullText = unitFullText();
       if (!fullText) continue;
       const sentenceMatch = fullText.match(/^[^.!?。！？]*[.!?。！？]/);
       const firstSentence = sentenceMatch ? sentenceMatch[0] : fullText.slice(0, 200);

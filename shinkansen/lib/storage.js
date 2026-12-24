@@ -643,7 +643,7 @@ export const DEFAULT_SETTINGS = {
   },
   // 計價設定（USD per 1M tokens)。預設值為 gemini-3.1-flash-lite 的官方報價，
   // 使用者換模型時請自行至設定頁調整。
-  // v1.9.2:cachedDiscount(0-1,cache 命中省下的比例)。Gemini 2.5+ 起 90% off → 0.90。
+  // v1.9.2：cachedDiscount（0-1，cache 命中省下的比例）。Gemini 3 系列 implicit cache 命中 90% off → 0.90。
   pricing: {
     inputPerMTok: 0.25,
     outputPerMTok: 1.50,
@@ -833,7 +833,8 @@ export const DEFAULT_SETTINGS = {
   // 對應 storage.local 的 updateAvailable 物件由 lib/update-check.js 寫入，不在 sync。
   disableUpdateNotice: false,
   // v1.6.6: 工具列「翻譯本頁」按鈕對應的 preset slot（1/2/3）。
-  // 預設 slot 2 = Flash（與 v1.4.12 開始 popup 按鈕硬碼映射的行為一致）。
+  // 預設 slot 2（與 v1.4.12 開始 popup 按鈕硬碼映射的 slot 一致；該 slot 的預設模型見上方
+  // translatePresets，現為 Flash Lite）。
   // 使用者可在一般設定改成其他 preset，按 popup 按鈕等同按該 slot 的快速鍵。
   popupButtonSlot: 2,
   // 懸浮翻譯控制按鈕（floating action button）。
@@ -862,7 +863,7 @@ export const DEFAULT_SETTINGS = {
   // 懸停翻譯的顯示方式：'single' | 'dual'，獨立於整頁 displayMode。預設雙語（懸停情境是
   // 「邊讀原文邊看譯文」，2026-09-30 Jimmy 指定）。content-hover.js 初始值必須同值。
   hoverTranslateMode: 'dual',
-  // v1.6.13: 自動翻譯網站（白名單）觸發時要用哪一組 preset。預設 slot 2 = Flash。
+  // v1.6.13: 自動翻譯網站（白名單）觸發時要用哪一組 preset。預設 slot 2（預設模型見 translatePresets）。
   // 修法前自動翻譯路徑直接 SK.translatePage() 不帶 slot,fallback 全域 geminiConfig.model;
   // 使用者改 preset model 後 Alt+S 走新 model，但白名單路徑仍走全域 → UX 不一致。
   // 改成走 SK.handleTranslatePreset(autoTranslateSlot) 後，白名單與快速鍵行為對齊。
@@ -918,8 +919,8 @@ export const DEFAULT_SETTINGS = {
     // 預設 true 對本機 LLM 使用者開箱即用;商用 API 使用者可關閉省 token。
     // 既有使用者升級後 undefined,lib/openai-compat.js 用 `=== false` 判斷,等同預設 true。
     useStrongSegMarker: true,
-    // API 請求逾時（秒）。預設 15 對齊 Gemini 路徑;本機 LLM(Ollama 等)冷啟動
-    // 載入模型到 VRAM 可能需 60-300 秒,使用者可自行調高
+    // API 請求逾時（秒）。預設 90（與 lib/openai-compat.js DEFAULT_FETCH_TIMEOUT_MS 同值）；
+    // 本機 LLM（Ollama 等）冷啟動載入模型到 VRAM 可能需 60-300 秒，使用者可自行調高
     fetchTimeoutSec: 90,
     // API 格式（issue #74）：'chat' = Chat Completions（POST /chat/completions，各家相容端點的
     // 最大公約數）；'responses' = Responses API（POST /responses）。既有使用者升級後 undefined，

@@ -369,7 +369,10 @@
               out += gtTok('', idx);
               for (const ac of child.childNodes) {
                 if (ac.nodeType === Node.TEXT_NODE) {
-                  out += gtText(ac.nodeValue);
+                  // 與上方主路徑的文字節點同一套處理：pre / pre-wrap / pre-line 下 \n 是視覺換行，
+                  // 轉成與 BR 共用的 \u0001 sentinel，否則會被後面的空白收合壓成空格
+                  const _atv = gtText(ac.nodeValue);
+                  out += preserveNewlines ? _atv.replace(/\n/g, '\u0001') : _atv;
                 } else if (ac.nodeType === Node.ELEMENT_NODE) {
                   if (SK.HARD_EXCLUDE_TAGS.has(ac.tagName)) continue;
                   // BR 輸出 \u0001 sentinel(與主路徑 / LLM 路徑一致)。批次 8 A10 審視:原字面
@@ -1168,6 +1171,10 @@
           frag.appendChild(btn);
           if (matchedRef.used) matchedRef.used.add(idx);
           matchedRef.count++;
+        } else if (slot && slot.atomic && slot.node && matchedRef.used && matchedRef.used.has(idx)) {
+          // 同一個 atomic 佔位符在譯文裡重複出現（模型把 ⟦*N⟧ 多寫一次）：只放第一次。
+          // 每個 slot 在原文只有一顆，再 clone 一份會讓註腳上標、行內程式碼、emoji 圖變兩個；
+          // atomic + reuseNode 的活節點則會被第二次 append 搬到後面的位置
         } else if (slot && slot.atomic && slot.node) {
           if (matchedRef.used) matchedRef.used.add(idx);
           // atomic + reuseNode(零文字 BUTTON)：注回原 el 的用途放活的原 node
@@ -1185,8 +1192,11 @@
         const idx = Number(m[1]);
         const inner = m[2];
         const slot = slots[idx];
+        const atomicAlreadyPlaced = !!(slot && slot.atomic && matchedRef.used && matchedRef.used.has(idx));
         if (slot && matchedRef.used) matchedRef.used.add(idx);
-        if (slot && slot.atomic && slot.node) {
+        if (atomicAlreadyPlaced) {
+          // 這個 atomic slot 前面已經放過一次（同 m[3] 臂的重複去重）：不再放第二顆
+        } else if (slot && slot.atomic && slot.node) {
           // atomic slot 被模型寫成配對形式 ⟦N⟧…⟦/N⟧：整顆原樣放回，不看 inner。
           // 必須排在下面兩個 reuseNode 分支之前——atomic + reuseNode 的 slot（零文字圖示按鈕、
           // 表單控制項、活媒體節點）若先落進 reuseNode 分支，會被當成「殼」清空子節點再塞 inner，

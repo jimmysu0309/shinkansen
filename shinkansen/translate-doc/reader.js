@@ -390,8 +390,9 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
       if (failed.size === 0) return { total: 0, success: 0 };
       // 已換檔（destroy）時中止，不再繼續燒 API
       retryAbort = new AbortController();
+      let retrySummary = null; // 這輪重試的用量（併回翻譯紀錄用，translate.js mergeRetryIntoSummary）
       try {
-        await translateDocument(doc, {
+        retrySummary = await translateDocument(doc, {
           modelOverride, engine, glossary, extraPrompt, batchSize,
           signal: retryAbort.signal,
           blockFilter: (b) => failed.has(b),
@@ -410,14 +411,14 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
       for (const [block, pageIdx] of failed) {
         if (block.translationStatus === 'done') { success++; successPages.add(pageIdx); }
       }
-      if (destroyed) return { total: failed.size, success };
+      if (destroyed) return { total: failed.size, success, summary: retrySummary };
       // 至少有 1 個重翻成功 → 重建譯文 PDF + 只重繪變動頁
       if (success > 0 && !destroyed) {
         await regenerateTranslatedPdf();
         if (!destroyed) await rerenderRightColumn(successPages);
       }
       if (!destroyed) emitFailedCount();
-      return { total: failed.size, success };
+      return { total: failed.size, success, summary: retrySummary };
     },
     renderAllPages,  // 批次驗收 / debug 工具用,production 不呼叫(review G5)
     destroy() {

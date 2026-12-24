@@ -1760,7 +1760,7 @@ function maybeSubsplitFormBlock(block) {
   }], block.column));
 }
 
-// table-row cell split:lineCount=1 + ≥ 3 runs + 相鄰 runs gap > medianLH × 1.5
+// table-row cell split:lineCount=1 + ≥ 3 runs + 相鄰 runs gap > medianLH × TABLE_CELL_GAP_FACTOR(1.2)
 // → 視為同 row 多 cell,每個 cell cluster 各自一個 block。
 // 觸發條件 ≥ 3 runs 是為了避開 form merged 「label : value」(2 runs 場景)。
 function maybeSubsplitTableRowCells(block, medianLineHeight) {

@@ -1,12 +1,14 @@
 // index.js — translate-doc 頁面主協調層
 //
-// W2-iter1：上傳 → parsePdf → analyzeLayout → 顯示版面 IR 摘要 + 提供 debug overlay 預覽
-// (SVG 疊在 PDF.js canvas 上，可肉眼驗 block 切分是否合理)。
-// 完整翻譯 / 閱讀器 / 下載走後續週次。
+// 兩條管線共用這一頁：
+//   - PDF：上傳 → parsePdf → analyzeLayout → 翻譯（translate.js）→ 雙頁閱讀器（reader.js）→
+//     譯文編輯 / 下載譯文 PDF（pdf-renderer.js）；另有版面 debug overlay（SVG 疊在 PDF.js canvas 上）
+//   - 書籍式文件（EPUB / Word / txt / md / html / 字幕檔，見 BOOK_DOC_KINDS）：章節清單 → 全書術語表 →
+//     選章翻譯 → 預覽編輯 / 一致性掃描 → 下載譯文檔；進度存在工作階段（epub-session-db.js）
 
 import { parsePdf, preflightFile, renderPageToCanvas, closeDocument, PdfParseError } from './pdf-engine.js';
 import { analyzeLayout } from './layout-analyzer.js';
-import { translateDocument, segmentsToMarkdown, markdownToSegments, collectGlossaryInputParts, clearTcCacheForTexts, clearTcCacheForDoc, stripPlaceholderTokens } from './translate.js';
+import { translateDocument, segmentsToMarkdown, markdownToSegments, collectGlossaryInputParts, clearTcCacheForTexts, clearTcCacheForDoc, stripPlaceholderTokens, mergeRetryIntoSummary } from './translate.js';
 import { TRANSLATABLE_TYPES } from './block-types.js';
 import { renderReader, buildPlainTextDump, cancelPendingReaderRender } from './reader.js';
 import { downloadBilingualPdf, buildBilingualPdf } from './pdf-renderer.js';
@@ -80,6 +82,10 @@ const $ = (id) => document.getElementById(id);
 // PDF（kind 缺省）不在此列
 const BOOK_DOC_KINDS = new Set(['epub', 'txt', 'md', 'html', 'subtitle', 'docx']);
 const isBookDoc = (doc) => !!doc && BOOK_DOC_KINDS.has(doc.kind);
+
+// 匯出檔（術語表 / 工作階段 JSON）命名時要去掉的來源副檔名：本頁收的所有檔案類型。
+// 新增檔案類型時要跟著補——漏掉的會留在檔名裡（字幕檔曾匯出成 movie.srt-session.json）
+const DOC_FILE_EXT_RE = /\.(pdf|epub|docx|txt|md|markdown|html?|srt|vtt|ass|ssa)$/i;
 
 // i18n shortcut。lib/i18n.js 由 index.html `<script src>` 載入,attach 到
 // window.__SK.i18n。i18n 還沒載入時（init race）回 key 本身。
@@ -1205,6 +1211,14 @@ function bindSummaryDialogUI() {
     try {
       const r = await currentReaderHandle.retryAllFailed();
       btn.textContent = t('doc.summary.retried', { success: r.success, total: r.total });
+      // 重試結果併回摘要並重填對話框：「已翻譯」與用量 / 費用跟著更新（原本停在重試前的數字）
+      if (lastTranslateSummary) {
+        lastTranslateSummary = mergeRetryIntoSummary(lastTranslateSummary, r);
+        await fillSummaryDialog(lastTranslateSummary);
+        // fillSummaryDialog 會重設重試鈕（顯示 / 啟用）；結果訊息顯示期間維持停用
+        btn.hidden = false;
+        btn.disabled = true;
+      }
     } catch (err) {
       console.error('[Shinkansen] retryAll 失敗', err);
       btn.textContent = t('doc.summary.retryFailed');
@@ -2475,7 +2489,7 @@ function exportGlossaryJSON() {
     return;
   }
   const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
-  const baseName = (currentDoc?.meta?.filename || 'glossary').replace(/\.(pdf|epub|txt|md|markdown|html?)$/i, '');
+  const baseName = (currentDoc?.meta?.filename || 'glossary').replace(DOC_FILE_EXT_RE, '');
   saveBlob(blob, `${baseName}-glossary.json`, { t });
 }
 
@@ -5134,7 +5148,7 @@ function exportEpubSession() {
     failures: collectSessionFailures(currentDoc),
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const baseName = (currentDoc.meta.filename || 'book').replace(/\.(epub|txt|md|markdown|html?)$/i, '');
+  const baseName = (currentDoc.meta.filename || 'book').replace(DOC_FILE_EXT_RE, '');
   saveBlob(blob, `${baseName}-session.json`, { t });
 }
 

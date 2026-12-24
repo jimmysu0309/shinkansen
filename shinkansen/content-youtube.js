@@ -272,8 +272,6 @@
     translatedUpToMs: 0,           // 已翻譯涵蓋到的時間點（ms）
     config:           null,        // ytSubtitle settings 快取
     videoEl:          null,        // video element（timeupdate 監聽對象）
-    // v1.2.39: 本次影片 session 的累積用量（用於 LOG_USAGE）
-    sessionUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, billedInputTokens: 0, billedCostUSD: 0, segments: 0, cacheHits: 0 },
     sessionStartTime: 0,
     // v1.2.40: debug 面板診斷資料
     lastApiMs:           0,    // 第一批完成的耗時（ms），用於 buffer 監控
@@ -357,8 +355,7 @@
     config:                   { on: 'spaNav activate',                              init: () => null },
     // CC 暫停狀態：activate 後 attachVideoListener → _observeCcButton 依實際狀態重設
     ccPaused:                 { on: 'stop activate',                                init: () => false },
-    // 每次啟動重新計的 session 用量與診斷欄位
-    sessionUsage:             { on: 'activate', init: () => ({ inputTokens: 0, outputTokens: 0, cachedTokens: 0, billedInputTokens: 0, billedCostUSD: 0, segments: 0, cacheHits: 0 }) },
+    // 每次啟動重新計的診斷欄位
     sessionStartTime:         { on: 'activate', init: () => Date.now() },
     lastApiMs:                { on: 'activate', init: () => 0 },
     batchApiMs:               { on: 'activate', init: () => [] },
@@ -885,7 +882,9 @@
     }
     YT._popupDeferTimer = setTimeout(() => {
       YT._popupDeferTimer = null;
-      if (!YT.active) { YT._popupDeferSince = 0; return; }
+      // 等選單收起的期間字幕已經到了（使用者自己開了 CC / 播放器自己發了字幕請求）→ 不必再重載。
+      // 原本只看 active：回頭時照樣把 CC 關了再開，已在顯示的字幕閃一下、又多打一次字幕請求
+      if (!YT.active || YT.rawSegments.length > 0) { YT._popupDeferSince = 0; return; }
       forceSubtitleReload();
     }, POPUP_POLL_MS);
     return true;
@@ -3218,7 +3217,7 @@
         batchIdx, gen: _myGen, currentGen: YT.captionSourceGen, active: YT.active,
       });
       // 譯文丟棄，但這批已經計費：記到送出時那支影片名下
-      _logWindowUsage(subSegs.length, res.usage, _origin, true);
+      _logWindowUsage(subSegs.length, res.usage, _origin);
       return;
     }
     _logWindowUsage(subSegs.length, res.usage, _origin);
@@ -3425,7 +3424,7 @@
           SK.sendLog('info', 'youtube', 'asr heuristic batch result discarded (session changed)', {
             batchIdx: b, gen: _myGen, currentGen: YT.captionSourceGen, active: YT.active,
           });
-          _logWindowUsage(batchUnits.length, res.usage, _origin, true);
+          _logWindowUsage(batchUnits.length, res.usage, _origin);
           return;
         }
         _logWindowUsage(batchUnits.length, res.usage, _origin);
@@ -3822,6 +3821,9 @@
         // batch 0（2s）+ batch 1+（2s 並行）= 4s，比純並行（2s）多 2s 但仍在
         // adaptive lookahead 預警範圍內，使用者感知不受影響。
         const _t0 = Date.now();
+        // 用量歸屬在送翻前快照（同 ASR 兩條路徑）：回應回來時若已換片，location / videoId 已是
+        // 新影片，照當下的值記帳會把這批的費用記到新影片名下
+        const _origin = _usageOrigin();
         // v1.2.43: 每個視窗重置 batchApiMs，預先填好 placeholder 確保順序對齊
         // v1.3.5: 使用局部 _batchApiMs 收集計時，視窗完成後才同步至 YT.batchApiMs，
         // 避免多視窗並行翻譯時互相覆蓋共用陣列。進行中各批次顯示 '…'，完成後顯示實際 ms。
@@ -3883,7 +3885,7 @@
             _batchApiMs[b] = elapsed;
             if (!res?.ok) throw new Error(SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
             _okBatchCount++;
-            _logWindowUsage(batchUnits.length, res.usage);
+            _logWindowUsage(batchUnits.length, res.usage, _origin);
             _injectBatchResult(batchUnits, res.result || [], b, elapsed);
           });
 
@@ -3948,7 +3950,7 @@
                 doneReject(new Error('streaming hadMismatch'));
                 return;
               }
-              _logWindowUsage(batchUnits.length, message.payload.usage || {});
+              _logWindowUsage(batchUnits.length, message.payload.usage || {}, _origin);
               _clearIdleWatchdog();
               browser.runtime.onMessage.removeListener(onMessage);
               firstChunkResolve(true);
@@ -4513,7 +4515,7 @@
   //     - 同 Set 也擋 translateWindowFrom 重發 API
   //     - captionMap 仍有 stale 譯文(但 storage 已清,下次 reload 會 cache miss)
   //   結果使用者拖到任意位置:看不到翻譯中、也不會重翻。
-  // 不清 rawSegments / active / sessionUsage / translatingWindows—讓當前 session 延續,
+  // 不清 rawSegments / active / translatingWindows—讓當前 session 延續,
   // in-flight 的 API call 完成後寫進新 Map / Set 也合法(reference 替換不影響 await 後的 .set/.add)。
   SK.YT._resetTranslationStateForCacheClear = function _resetTranslationStateForCacheClear() {
     const YT = SK.YT;
@@ -4577,6 +4579,8 @@
       });
     }
 
+    // 用量歸屬在送翻前快照（見 _usageOrigin）
+    const _origin = _usageOrigin();
     try {
       // 依 ytSubtitle.engine 路由(on-the-fly 用人工字幕資料，跟非 ASR 字幕同性質)
       const _onTheFlyMsgType = SK.getSubtitleBatchType(YT.config?.engine, false);
@@ -4585,6 +4589,9 @@
         payload: { texts: sendTexts, glossary: null },
       });
       if (!res?.ok) throw new Error(SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
+      // 記帳放在丟棄判斷之前：API 已回應即已計費，譯文丟棄（換片 / 停止）用量仍要記，
+      // 且記到送出時那支影片名下
+      _logWindowUsage(texts.length, res.usage, _origin);
       // v1.8.20: await 後再次檢查 active——stop 在 await 期間發生時放棄寫入，
       // 否則寫進已被 stopYouTubeTranslation 重置的新 captionMap 污染下個 session。
       // v2.0.78：補 gen 比對（stop 後 auto-restart 會把 active 翻回 true，只查 active 擋不住）
@@ -4592,9 +4599,6 @@
         YT.flushing = false;
         return;
       }
-      // v1.2.39: 累積並記錄 on-the-fly 批次用量
-      _logWindowUsage(texts.length, res.usage);
-
       // v1.10.39(code review 2026-06-09 M8):防 res.ok=true 但 res.result 缺失 throw
       const results = res.result || [];
       for (let i = 0; i < texts.length; i++) {
@@ -4720,9 +4724,8 @@
     }
   }
 
-  // ─── v1.2.39: 用量累積與紀錄 ──────────────────────────────
-  // 每次 TRANSLATE_SUBTITLE_BATCH 回傳後，累積到 YT.sessionUsage；
-  // 同時立刻送出 LOG_USAGE（逐批紀錄，方便查看每段字幕的費用細目）。
+  // ─── 用量紀錄 ─────────────────────────────────────────────
+  // 每批字幕翻譯回應後立刻送出 LOG_USAGE（逐批紀錄；背景依 videoId 合併成一筆）。
 
   // 送翻當下的歸屬資訊快照。回應回來時若 session 已換（SPA 換片 / 停止再啟動），API 已經計費，
   // 用量仍要記到「送出時那支影片」名下——不可用回應當下的 location / videoId（那是新影片）
@@ -4738,24 +4741,12 @@
     };
   }
 
-  // origin：送翻當下的 _usageOrigin()；staleSession = 回應屬於已結束的 session（只記帳，不累加到
-  // 目前 session 的合計）
-  function _logWindowUsage(batchTexts, usage, origin, staleSession) {
+  // origin：送翻當下的 _usageOrigin()。所有送翻路徑都要在送出前快照並帶進來；省略時退回
+  // 「現在」的值（只給沒有換片問題的呼叫端 / spec 用）
+  function _logWindowUsage(batchTexts, usage, origin) {
     if (!usage || (usage.inputTokens === 0 && usage.cacheHits === 0)) return;
-    const YT = SK.YT;
     const u = usage;
     const o = origin || _usageOrigin();
-
-    // 累積 session 合計
-    if (!staleSession) {
-      YT.sessionUsage.inputTokens     += u.inputTokens     || 0;
-      YT.sessionUsage.outputTokens    += u.outputTokens    || 0;
-      YT.sessionUsage.cachedTokens    += u.cachedTokens    || 0;
-      YT.sessionUsage.billedInputTokens += u.billedInputTokens || 0;
-      YT.sessionUsage.billedCostUSD   += u.billedCostUSD   || 0;
-      YT.sessionUsage.segments        += batchTexts;
-      YT.sessionUsage.cacheHits       += u.cacheHits       || 0;
-    }
 
     SK.safeSendMessage({
       type: 'LOG_USAGE',

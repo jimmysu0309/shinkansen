@@ -718,15 +718,16 @@ export function mergeBookGlossaries(lists, cap = BOOK_GLOSSARY_MAX_TERMS) {
     for (const e of list) {
       if (!e || typeof e.source !== 'string' || typeof e.target !== 'string') continue;
       const source = e.source.trim();
-      const target = e.target.trim();
+      // target 過人名間隔號正規化（拉夫·舒馬克 → 拉夫・舒馬克）。先正規化再比對：存進表的是
+      // 正規化後的字串，拿未正規化的來比，同一個譯名（只差間隔號全半形）會被算成衝突
+      const target = normalizeNameSeparators(e.target.trim());
       if (!source || !target) continue;
       const key = source.toLowerCase();
       const prev = bySource.get(key);
       if (!prev) {
         // type（person / place / tech / work，抽取 prompt 的分類）保留——
-        // 編輯器分組顯示與「人名不翻譯」批次 toggle 都靠它。
-        // target 過人名間隔號正規化（拉夫·舒馬克 → 拉夫・舒馬克）
-        const entry = { source, target: normalizeNameSeparators(target) };
+        // 編輯器分組顯示與「人名不翻譯」批次 toggle 都靠它
+        const entry = { source, target };
         if (typeof e.type === 'string' && e.type) entry.type = e.type;
         // 選項 flag（不翻譯 / 對照一次）保留——抽取輪次不帶 flag（無影響），
         // 「匯入 JSON 合併」路徑的條目會帶（editor / 匯出 JSON 的 entry 形狀）

@@ -843,10 +843,15 @@
         if (unit.el.hasAttribute('data-shinkansen-translated')
             || unit.el.hasAttribute('data-shinkansen-dual-source')
             || unit.el.hasAttribute('data-shinkansen-nodevalue-mutated')) return;
+        // 祖先只擋 dual-source / nodevalue-mutated，不擋 data-shinkansen-translated：
+        // framework 分支裡「整個元素被翻過」的祖先一定帶這兩個標記之一（nvMutate 兩條路徑
+        // 都標 nodevalue-mutated、dual fallback 標 dual-source）。祖先只有 translated 的情況
+        // 是 fragment 注入——它只換掉容器內自己那段直接文字節點，容器裡另外成段的子元素
+        // （巢狀清單項、容器文字後面接的子段落）是獨立單元，譯文還沒注入，不能在這裡丟掉
+        // （與上方入口註解「outer fragment + inner element 是合法雙段 inject」一致）
         let anc = unit.el.parentElement;
         while (anc && anc !== document.body) {
           if (anc.hasAttribute && (
-            anc.hasAttribute('data-shinkansen-translated') ||
             anc.hasAttribute('data-shinkansen-dual-source') ||
             anc.hasAttribute('data-shinkansen-nodevalue-mutated')
           )) return;
@@ -859,7 +864,7 @@
 
       SK.snapshotOnce(unit.el);
 
-      // v1.9.27 Layer A1: 先試 nodeValue mutate(類似 Immersive Translate SR()):
+      // v1.9.27 Layer A1: 先試 nodeValue mutate：
       // 對「source 是 single visible text node」場景,直接改 text node 的 nodeValue
       // 為譯文,不動 element 結構。React fiber 認識的 text node 物件 ref 不變,
       // click handler 在它上面操作仍 work(Chrome for Claude 早期 probe 證實:單一
@@ -877,6 +882,9 @@
         // unmount/remount 全新 element 時 spaByTextReuse 用 innerHTML
         // 還原譯文（新 element 還沒被 React 互動過,innerHTML 寫入安全）。
         SK._recordTranslatedByText?.(unit.el, unit.el.innerHTML);
+        // 祖先是 fragment 注入的容器（有 Content Guard 快照）時，快照要吸收這次改動，
+        // 否則下一輪 sweep 會把容器 innerHTML 寫回「本元素還是原文」的舊快照
+        SK.refreshAncestorSavedHTML?.(unit.el);
         // v1.10.49: 記錄譯文,供 Content Guard 在「framework 同內容重
         // render 把 backup node 整批換新」時直接重套(免 API,見 content-spa.js
         // runContentGuardNvMutate)。v2.0.59: A3(帶 slots)場景連 raw + slots 一起
@@ -948,6 +956,7 @@
           unit.el.setAttribute('data-shinkansen-nodevalue-mutated', '1');
           unit.el.setAttribute('data-shinkansen-translated', '1');
           SK._recordTranslatedByText?.(unit.el, unit.el.innerHTML);
+          SK.refreshAncestorSavedHTML?.(unit.el); // 同上：祖先 fragment 容器的 guard 快照吸收改動
           recordNvMutateTranslation(unit.el, plainTranslation);
           SK.sendLog('info', 'inject', 'A3.5 plain-text nv-mutate fallback (styling-only / prose-link slots)',
             { text: (unit.el.textContent || '').substring(0, 60) });
@@ -967,10 +976,8 @@
       //     (wrapper 208px / single-look),但 click show more 觸發 X article
       //     re-mount 後,wrapper 仍變 8px(可能 deserializer 在新 wrapper 重設
       //     display:none child,或 X 重 mount 環境跟初始不同)
-      // 業界對齊:Immersive Translate 在 X / Reddit / Threads / Medium / Facebook
-      // 等 React SPA + 留言系統全部走 paragraph mode(等同 dual visible),也不嘗試
-      // hide-original。沒看到任何 reference 解決「React click-triggered re-mount
-      // 場景下單語視覺」的 robust workaround。
+      // 沒找到能在「React click-triggered re-mount 場景下維持單語視覺」的穩定做法，
+      // 所以這類 React SPA + 留言系統一律走 dual visible，不嘗試 hide-original。
       // Trade-off vs §15「single 必須原地替換」:framework site 上原文 + 譯文並列
       // 違反原始設計,但保 click 互動可運作 + 譯文視覺呈現比「點按鈕沒反應」優先。
       // Non-framework site 維持 single 原地替換,符合 §15。
@@ -1629,20 +1636,6 @@
     SK._guardObserveEl?.(original); // v1.8.20: dual 路徑也要進 IO subset
   };
 
-  /**
-   * v1.9.27 Layer A2: 對 framework-managed element 試做 nodeValue mutate。
-   * 不動 element 結構,保 framework DOM ref(類似 Immersive Translate SR())。
-   *
-   * 三條配對 path:
-   *   Case 1: slots > 0 → fallback(inline element placeholder 重建只能走 fragment)
-   *   Case 2: 1 source text node → 直接 mutate 整段譯文(允許 \n,LLM 譯文含 \n
-   *     會由站點 CSS 的 white-space: pre-wrap 等 render 出視覺換行)
-   *   Case 3: N > 1 source text nodes → 譯文按 /\n+/ split 成 chunks,N == chunks
-   *     才 1:1 順序配對 mutate;N != chunks 視為配對失敗 → fallback dual
-   *
-   * 所有 case mutate 前都存 backup 到 STATE.nodeValueMutateBackup,供 restorePage
-   * 還原。multi-inject 場景(同 el 第二次 inject)保第一次 backup,不覆蓋。
-   */
   // Layer A3 helper:遞迴抽 element 內 [text|inline] 序列。
   // inline 判斷直接呼叫 SK.isPreservableInline 跟 serializer 完全對齊(包含
   // hasSubstantiveContent 檢查)— SPAN 雖有 class 但內容無 alphanum/CJK
@@ -2135,6 +2128,20 @@
     }
   }
 
+  /**
+   * 對 framework-managed element 試做 nodeValue mutate：只改 text node 的 nodeValue，
+   * 不動 element 結構，保 framework DOM ref。回傳 true = 已寫入，false = 配對失敗（呼叫端 fallback）。
+   *
+   * 配對 path：
+   *   slots > 0（Layer A3）→ source 與譯文各抽 [text|inline] 序列，同構才逐一 mutate text node
+   *   Case 2：1 個 source text node → 直接 mutate 整段譯文（允許 \n，由站點 CSS 的
+   *     white-space: pre-wrap 等 render 出視覺換行）
+   *   Case 3：N > 1 個 source text node → 譯文按 /\n+/ 切 chunks，N == chunks 才 1:1 順序配對
+   *   Case 3b：chunks < N → 整段譯文塞進一個 text node、其餘清空；chunks > N 視為配對失敗
+   *
+   * 所有 case mutate 前都存 backup 到 STATE.nodeValueMutateBackup，供 restorePage
+   * 還原。multi-inject 場景（同 el 第二次 inject）保第一次 backup，不覆蓋。
+   */
   SK.tryInjectNodeValueMutate = function tryInjectNodeValueMutate(el, translation, slots) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
     if (!translation || typeof translation !== 'string') return false;

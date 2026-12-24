@@ -691,7 +691,25 @@ export async function buildTranslatedHtmlDoc(doc, targetLanguage, dedupe = null)
   }
   if (targetLanguage) htmlDoc.documentElement.setAttribute('lang', targetLanguage);
   forceUtf8CharsetDeclaration(htmlDoc);
-  return (doc.hadDoctype ? '<!DOCTYPE html>\n' : '') + htmlDoc.documentElement.outerHTML;
+  return serializeDoctype(htmlDoc, doc.hadDoctype) + htmlDoc.documentElement.outerHTML;
+}
+
+// 來源的 doctype 原樣寫回（含 PUBLIC / SYSTEM 識別碼）。原本有 doctype 就一律寫成
+// <!DOCTYPE html>：HTML 4.01 Transitional、XHTML 1.0 這類舊文件會從（近似）怪異模式變成
+// 標準模式，譯文檔的版面跟著變。沒有 doctype 的來源維持不加
+export function serializeDoctype(htmlDoc, hadDoctype) {
+  const dt = htmlDoc && htmlDoc.doctype;
+  if (!dt) return hadDoctype ? '<!DOCTYPE html>\n' : '';
+  // 識別碼用雙引號包；內含雙引號時改單引號（規格上兩者擇一，不會同時出現）
+  const quote = (v) => (v.includes('"') ? `'${v}'` : `"${v}"`);
+  let out = `<!DOCTYPE ${dt.name || 'html'}`;
+  if (dt.publicId) {
+    out += ` PUBLIC ${quote(dt.publicId)}`;
+    if (dt.systemId) out += ` ${quote(dt.systemId)}`;
+  } else if (dt.systemId) {
+    out += ` SYSTEM ${quote(dt.systemId)}`;
+  }
+  return out + '>\n';
 }
 
 // 下載檔一律以 UTF-8 位元組輸出（index.js 的 Blob），文件內的編碼宣告必須跟著
