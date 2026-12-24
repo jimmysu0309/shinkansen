@@ -50,8 +50,17 @@ export function detectSubtitleFormat(file) {
 // ─── 字幕文字 ⇄ 佔位符序列化（純函式，unit 可測）──────────
 // token：HTML 式標記 <…>（含 VTT 時間標記 <00:01.000>、<v 說話者>）與
 // ASS 式覆寫 {…}（SRT 也常見 {\an8}）；ASS 另含換行 \N / \n 與硬空白 \h
-const TOKEN_RE_HTMLISH = /<[^<>\n]+>|\{[^{}\n]*\}/g;
-const TOKEN_RE_ASS = /<[^<>\n]+>|\{[^{}\n]*\}|\\[Nnh]/g;
+// 「<…>」必須長得像標記才算 token：`<` 後緊接（可選 `/` 再）字母，或 VTT 時間標記的
+// 「數字:數字」開頭。內文的不等號 / 愛心（`I <3 you and 5 > 4`）不是標記——整段當原子
+// token 的話中間的文字不會送翻
+const TAG_SRC = '<\\/?[A-Za-z][^<>\\n]*>|<\\d+:\\d[\\d:.]*>';
+const BRACE_SRC = '\\{[^{}\\n]*\\}';
+// ASS 繪圖模式：覆寫區塊內 \p<非零> 開啟後，到 {\p0} 或行尾為止的文字是向量繪圖指令
+//（m 0 0 l 100 0 …）不是台詞，整段（含夾在中間的其他覆寫區塊）當一個原子 token。
+// \pos / \pbo 的 \p 後面不是數字，不會誤中
+const ASS_DRAWING_SRC = '\\{[^{}\\n]*\\\\p[1-9][^{}\\n]*\\}(?:(?!\\{[^{}\\n]*\\\\p0)[^\\n])*(?:\\{[^{}\\n]*\\\\p0[^{}\\n]*\\})?';
+const TOKEN_RE_HTMLISH = new RegExp(`${TAG_SRC}|${BRACE_SRC}`, 'g');
+const TOKEN_RE_ASS = new RegExp(`${ASS_DRAWING_SRC}|${TAG_SRC}|${BRACE_SRC}|\\\\[Nnh]`, 'g');
 // 標記名到「.」為止（VTT <c.yellow>…</c> / <v.loud Bob> 的 class 後綴不算名字）
 const OPEN_TAG_RE = /^<([A-Za-z][^\s>/.]*)(?:[^>]*)>$/;
 const CLOSE_TAG_RE = /^<\/([A-Za-z][^\s>/.]*)\s*>$/;
@@ -125,6 +134,18 @@ export function serializeCueText(text, format) {
   return { serialized, plain, slots };
 }
 
+// 字幕格式的結構不變量（不是排版偏好）：SRT / VTT 以空白行結束一則字幕，譯文裡的
+// 空白行或頭尾換行會讓播放器把後半截當成下一則（缺時間軸 → 整段丟掉）。輸出前去掉
+// 頭尾的空白行、把中間連續的空白行收成單一換行；行內文字不動。ASS 的換行稍後轉成
+// \N，頭尾多餘的 \N 同樣沒有意義，一併適用
+export function collapseCueBlankLines(text) {
+  if (typeof text !== 'string' || !text.includes('\n')) return text;
+  return text
+    .replace(/^(?:[ \t\u3000]*\n)+/, '')
+    .replace(/(?:\n[ \t\u3000]*)+$/, '')
+    .replace(/\n(?:[ \t\u3000]*\n)+/g, '\n');
+}
+
 const MARKER_RE = /⟦([*＊]?)([/／]?)([0-9０-９]+)⟧/g;
 const toAsciiDigits = (s) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 0x30));
 
@@ -152,6 +173,7 @@ export function restoreCueText(translated, slots, format) {
     return slash ? slot.close : slot.open;
   });
   out = out.replace(/[⟦⟧]/g, '');
+  out = collapseCueBlankLines(out);
   let missing = '';
   slots.forEach((slot, i) => {
     if (slot.atomic != null && !seenAtomic.has(i) && /^\{/.test(slot.atomic)) missing += slot.atomic;
@@ -218,17 +240,25 @@ function parseTimedStructure(text, format) {
     verbCursor = o;
   };
   const RE_TIMING = /-->/;
+  // 「下一則的時間軸」用嚴格形狀（箭頭兩側是數字）判斷，避免台詞裡的「A --> B」被當邊界
+  const RE_NEXT_TIMING = /\d\s*-->\s*\d/;
+  const RE_INDEX = /^\s*\d+\s*$/;
   const RE_BLANK = /^\s*$/;
   let i = 0;
   while (i < lines.length) {
     if (!RE_TIMING.test(lines[i])) { i++; continue; }
+    // 字幕文字到空白行為止；沒有空白行分隔的檔案（部分工具輸出）則到下一條時間軸行
+    // 為止——時間軸行不可能是台詞。時間軸正上方的純數字行是下一則的序號，一併留給
+    // verbatim，不送翻
     let j = i + 1;
-    while (j < lines.length && !RE_BLANK.test(lines[j])) j++;
-    if (j > i + 1) {
-      const src = text.slice(offsets[i + 1], clamp(offsets[j] - 1));
+    while (j < lines.length && !RE_BLANK.test(lines[j]) && !RE_NEXT_TIMING.test(lines[j])) j++;
+    let end = j;
+    if (j < lines.length && RE_NEXT_TIMING.test(lines[j]) && end - 1 > i && RE_INDEX.test(lines[end - 1])) end--;
+    if (end > i + 1) {
+      const src = text.slice(offsets[i + 1], clamp(offsets[end] - 1));
       flushVerbatimTo(offsets[i + 1]);
       pushCueSegment(segments, src, format);
-      verbCursor = clamp(offsets[j] - 1);
+      verbCursor = clamp(offsets[end] - 1);
     }
     i = j;
   }
@@ -336,6 +366,11 @@ export function buildTranslatedSubtitleText(doc, dedupe = null, { bilingual = fa
       continue;
     }
     const tr = restoreCueText(stripPeriod ? stripCueTrailingPeriod(out) : out, seg.block.tagSlots || [], format);
+    // 譯文整則只剩空白（模型回空行）→ 空字幕會讓時間軸懸空，改露原文
+    if (!tr.trim()) {
+      parts.push(seg.src);
+      continue;
+    }
     parts.push(bilingual ? tr + lineBreak + seg.src : tr);
   }
   let text = parts.join('');

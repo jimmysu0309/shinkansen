@@ -57,7 +57,7 @@ export async function clearTcCacheForTexts(texts) {
   return matched.length;
 }
 
-// 清一份文件（PDF LayoutDoc）所有可翻譯段落的譯文快取，並把段落翻譯狀態重置成未翻。
+// 清一份文件（PDF LayoutDoc）所有可翻譯段落的譯文快取（段落上已有的譯文原樣保留）。
 // 快取 key 由背景以「實際送翻文字」算——PDF 段落送的是 buildMarkedText(block)（含粗體 /
 // 斜體 / 連結的 ⟦b⟧ ⟦i⟧ ⟦l:N⟧ 標記），不是 plainText；這裡必須用同一個函式取文字，
 // 否則帶樣式的段落 hash 對不上、清不掉（「清除本篇翻譯記憶」按了仍秒回舊譯文）。
@@ -73,12 +73,11 @@ export async function clearTcCacheForDoc(doc) {
   }
   if (blocks.length === 0) return { removedKeyCount: 0, translatableSegmentCount: 0 };
   const removedKeyCount = await clearTcCacheForTexts(blocks.map((b) => buildMarkedText(b)));
-  // 重置 block 翻譯狀態,讓 reader / debug overlay 看起來「重新可翻」
-  for (const block of blocks) {
-    block.translation = undefined;
-    block.translationStatus = undefined;
-    block.translationError = undefined;
-  }
+  // 只清快取，不動段落的翻譯狀態。原本這裡把 translation / translationStatus /
+  // translationError 重置、卻留下 translationSegments 與 userEdited（半套重置）：閱讀頁仍
+  // 顯示舊譯文 PDF、編輯頁仍從 translationSegments 帶出譯文，使用者改一段存檔 → 重建
+  // PDF 時只有那一段有 translation，其餘全被 renderer 跳過變回原文。重置本來就不必要——
+  // translateDocument 開跑時會自己把要翻的段落設回 pending，快取清掉後必打 API
   return { removedKeyCount, translatableSegmentCount: blocks.length };
 }
 
@@ -494,139 +493,9 @@ export async function translateDocument(doc, options = {}) {
   }
 }
 
-/**
- * 重新翻譯單一 block(W5 段落級 retry)。
- *
- * @param {LayoutBlock} block — 要重翻的 block，結果會寫回 block.translation / .translationStatus
- * @param {object} options
- * @param {string} [options.modelOverride]
- * @param {Array}  [options.glossary]
- * @param {string} [options.engine]
- * @returns {Promise<{ ok: boolean, error?: string }>}
- */
-export async function translateSingleBlock(block, options = {}) {
-  const { modelOverride, glossary, engine = 'gemini', extraPrompt = null, filename = null } = options;
-  // v1.9.6: Google MT 不支援文件翻譯，retry 路徑同步擋（理論上 UI 層已先擋掉走不到這，
-  // 但 currentEngine 是 module state，測試 / 程式錯誤造成 stale 時這裡是最後守門）
-  if (engine === 'google') {
-    return { ok: false, error: 'translate-doc: Google Translate engine 不支援文件翻譯' };
-  }
-  if (!block || !block.plainText) return { ok: false, error: 'no plainText' };
-
-  console.log('[Shinkansen] retry block', block.blockId, 'modelOverride=', modelOverride || '(default)');
-
-  block.translationStatus = 'translating';
-  block.translationError = null;
-  const startTime = Date.now();
-
-  let response;
-  const retryTexts = [buildMarkedText(block)];
-  const retryMessage = {
-    type: engine === 'openai-compat' ? 'TRANSLATE_DOC_BATCH_CUSTOM' : 'TRANSLATE_DOC_BATCH',
-    payload: { texts: retryTexts, modelOverride, glossary, preferArticleGlossary: true, extraPrompt },
-  };
-  try {
-    response = await chrome.runtime.sendMessage(retryMessage);
-  } catch (err) {
-    const msg = (err && err.message) || String(err);
-    block.translationStatus = 'failed';
-    block.translationError = msg;
-    console.warn('[Shinkansen] retry sendMessage 失敗', block.blockId, msg);
-    return { ok: false, error: msg };
-  }
-
-  if (!response || !Array.isArray(response.result) || response.result.length === 0) {
-    const msg = bgErrMsg(response) || 'no response';
-    block.translationStatus = 'failed';
-    block.translationError = msg;
-    console.warn('[Shinkansen] retry response 異常', block.blockId, msg);
-    return { ok: false, error: msg };
-  }
-
-  // 輸出語言驗證（與 translateDocument 的批次驗證同一支判斷、同樣「清快取 → 重打一次 → 仍錯就標失敗」）。
-  // 原本這條重試路徑不驗：批次那邊因語言不符被標失敗的段，按重試後若模型又回原文語言就直接標成功；
-  // 且錯譯已被 background 寫進快取，不清的話再按重試只會秒回同一份
-  const usageParts = [response.usage || {}];
-  let targetLanguage = 'zh-TW';
-  try { targetLanguage = (await getSettings()).targetLanguage || 'zh-TW'; } catch (_) { /* fail-open，同 translateDocument */ }
-  let langMismatch = false;
-  if (detectDocBatchLangMismatch(response.result, targetLanguage)) {
-    console.warn('[Shinkansen] retry output language mismatch, retrying once', block.blockId);
-    await clearTcCacheForTexts(retryTexts);
-    let again = null;
-    try { again = await chrome.runtime.sendMessage(retryMessage); } catch { again = null; }
-    if (again && Array.isArray(again.result) && again.result.length > 0) {
-      usageParts.push(again.usage || {});
-      if (detectDocBatchLangMismatch(again.result, targetLanguage)) langMismatch = true;
-      else response = again;
-    } else {
-      langMismatch = true;
-    }
-    if (langMismatch) await clearTcCacheForTexts(retryTexts);
-  }
-
-  // 用量寫進紀錄(retry 通常很小，但仍計入；語言不符多打的那一次也算)
-  const sumUsage = (k) => usageParts.reduce((acc, u) => acc + (Number(u[k]) || 0), 0);
-  const usage = usageParts.length === 1 ? usageParts[0] : {
-    inputTokens: sumUsage('inputTokens'), outputTokens: sumUsage('outputTokens'),
-    billedInputTokens: sumUsage('billedInputTokens'), billedCostUSD: sumUsage('billedCostUSD'), cacheHits: sumUsage('cacheHits'),
-  };
-  try {
-    await chrome.runtime.sendMessage({
-      type: 'LOG_USAGE',
-      payload: {
-        // 與主翻譯同一個網址（pdf://<檔名>），用量紀錄才會歸在同一份文件底下；原本寫死 pdf://retry，
-        // 所有文件的重試全擠成同一筆來源
-        url: `pdf://${filename || 'retry'}`,
-        title: filename ? `${filename} (retry ${block.blockId})` : `(retry ${block.blockId})`,
-        // raw / billed 分開記(同 translateDocument);`??` 而非 `||`,billed===0 合法
-        inputTokens: usage.inputTokens ?? usage.billedInputTokens ?? 0,
-        outputTokens: usage.outputTokens ?? 0,
-        cachedTokens: 0,
-        billedInputTokens: usage.billedInputTokens ?? usage.inputTokens ?? 0,
-        billedCostUSD: usage.billedCostUSD ?? 0,
-        segments: 1,
-        cacheHits: usage.cacheHits || 0,
-        durationMs: Date.now() - startTime,
-        timestamp: Date.now(),
-        engine: engine || 'gemini',
-        model: modelOverride || null,
-        source: 'translate-doc-retry',
-      },
-    });
-  } catch (_) { /* swallow */ }
-
-  if (langMismatch) {
-    const i18n = window.__SK?.i18n;
-    const msg = (i18n && typeof i18n.t === 'function') ? i18n.t('doc.translate.outputLangMismatch') : 'output language does not match target language';
-    block.translationStatus = 'failed';
-    block.translationError = msg;
-    return { ok: false, error: msg };
-  }
-
-  // LLM 協定殘片修復 + 句尾句號對齊,同 translateDocument 的 applyBlockResults（v2.0.53）
-  const tr = typeof response.result[0] === 'string'
-    ? alignTrailingPeriodWithSource(block.plainText, repairDocLlmArtifacts(response.result[0]))
-    : response.result[0];
-  if (typeof tr === 'string' && tr.length > 0) {
-    // 只有 PDF reader（reader.js）走這條逐段重翻；EPUB / 文件檔的續翻走 translateDocument
-    //（2026-09-12 批次 6 移除這裡從未被呼叫的 epub 分支）
-    const parsed = parseMarkedTranslation(tr, block.linkUrls || []);
-    block.translationSegments = parsed.segments;
-    block.translation = parsed.plainText;
-    block.translationStatus = 'done';
-    block.translationError = null;
-    console.log('[Shinkansen] retry block done', block.blockId, 'tr=', parsed.plainText.slice(0, 40));
-    return { ok: true };
-  } else {
-    block.translation = null;
-    block.translationSegments = null;
-    block.translationStatus = 'failed';
-    block.translationError = 'empty translation';
-    console.warn('[Shinkansen] retry empty translation', block.blockId);
-    return { ok: false, error: 'empty translation' };
-  }
-}
+// PDF reader 的「重試失敗段落」也走 translateDocument（blockFilter 只挑失敗段，見 reader.js
+// retryAllFailed）——原本這裡另有一份逐段送翻的 translateSingleBlock，同一件事兩份實作各修各的，
+// 且一段一個請求；已移除
 
 // ============================================================================
 // EPUB 專用 helpers

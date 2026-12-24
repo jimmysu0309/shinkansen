@@ -44,7 +44,7 @@ export { sourceHasTerm };
 // CJK↔拉丁邊界空格規則（台灣排版慣例，2026-07-10）：替換後的新詞
 //   - 邊緣是拉丁且直接貼著 CJK → 補一個空格（「法拉利車隊」換 Ferrari →「Ferrari 車隊」）
 //   - 邊緣是 CJK 且隔「單一空格」貼著 CJK → 移除該空格（「Ferrari 車隊」換法拉利 →「法拉利車隊」）
-// 補空格方向與 epub-writer spliceWithCjkSpacing 同規則；移除方向為掃描替換新增
+// 補空格方向與 epub-writer replaceAnnotations 同規則；移除方向為掃描替換新增
 const CJK_EDGE_RE = /[㐀-鿿豈-﫿]/;
 const LATIN_EDGE_RE = /[A-Za-z0-9]/;
 

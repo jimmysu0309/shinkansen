@@ -18,7 +18,7 @@ import {
   buildBookGlossaryRounds, mergeBookGlossaries, glossaryGroupOf, normalizeNameSeparators,
   BOOK_GLOSSARY_MAX_TERMS,
 } from './epub-engine.js';
-import { buildTranslatedEpub, translatedEpubFilename, computeAnnotationDedupe } from './epub-writer.js';
+import { buildTranslatedEpub, translatedEpubFilename, computeAnnotationDedupe, collectUnresolvedTocLabels, collectTocHeadingHints } from './epub-writer.js';
 import { resolveBlockFragment } from './block-output.js';
 // 譯後一致性掃描（v2.0.11，SPEC §17.10.10）
 import {
@@ -27,13 +27,14 @@ import {
 } from './epub-scan.js';
 import {
   loadEpubSession, saveEpubSession, deleteEpubSession, collectSessionBlocks, hydrateSessionBlocks,
+  pruneExpiredEpubSessions,
   collectSessionFailures,
 } from './epub-session-db.js';
 // txt / md / html 文件翻譯（v2.0.87）：與 EPUB 共用章節管線，解析 / 下載端分流
 import {
   detectDocFileKind, preflightDocFile, parseDocFile, DocFileParseError,
   buildTranslatedDocText, buildTranslatedHtmlDoc, translatedDocFilename, parseGlossaryCsv,
-  applyGlossaryAnnotationCleanup,
+  applyGlossaryAnnotationCleanup, stripGlossaryAnnotations,
   editedHtmlToPlain,
 } from './doc-file-engine.js';
 // 字幕檔翻譯（srt / vtt / ass）：同樣走書籍式管線，解析 / 下載 / 提示語分流
@@ -868,11 +869,24 @@ function pageInCurrentRange(page) {
 function bindTranslatingUI() {
   // 翻譯中 stage 的「取消」按鈕(原 bindTranslatedUI 內含此 binding,
   // stage-translated 砍掉後該 binding 仍要保留)
+  // 取消只在批次之間生效（進行中的那一批——最多 100 段、逾時 120 秒——會跑完並照常計費
+  // 與存檔），按下後到真正停下可能隔很久。按下當下就停用按鈕並改成「取消中」字樣，
+  // 否則畫面毫無變化，使用者只會一直重按
   $('translate-cancel-btn').addEventListener('click', () => {
-    if (translateAbortController) {
-      translateAbortController.abort();
-    }
+    if (!translateAbortController || translateAbortController.signal.aborted) return;
+    translateAbortController.abort();
+    const btn = $('translate-cancel-btn');
+    btn.disabled = true;
+    btn.textContent = t('doc.translating.btn.cancelling');
   });
+}
+
+// 每輪翻譯開始時把取消按鈕還原（上一輪若以取消收場，按鈕停在停用 +「取消中」）
+function resetTranslateCancelBtn() {
+  const btn = $('translate-cancel-btn');
+  if (!btn) return;
+  btn.disabled = false;
+  btn.textContent = t('doc.translating.btn.cancel');
 }
 
 const GLOSSARY_INPUT_MAX_CHARS = 60_000;
@@ -1161,8 +1175,8 @@ function bindSettingsDialogUI() {
 }
 
 // 清除本篇 PDF 對應的所有譯文快取(prefix tc_<sha1> match,不限 suffix)。
-// 不動其他 PDF / 網頁 / 字幕快取。同時把 currentDoc 內已有 translation 的
-// block 重置成 pending,讓使用者下次重新翻譯會真的呼叫 LLM。
+// 不動其他 PDF / 網頁 / 字幕快取；畫面上已有的譯文（含手動編輯）原樣保留，
+// 下次重新翻譯因快取已清會真的呼叫 LLM。
 // 實作在 translate.js clearTcCacheForDoc：取文字必須與送翻同一個函式（buildMarkedText），
 // 本檔不再自己算 hash（先前用 plainText 算，帶粗體 / 斜體 / 連結的段落清不掉）
 async function clearCurrentDocCache() {
@@ -1325,6 +1339,8 @@ async function openReader() {
         engine: currentEngine,
         glossary: injectableArticleGlossary(),
         extraPrompt: currentDocExtraPrompt || null,
+        // 重試失敗段落與主翻譯同一個每批段數
+        batchSize: await resolveDocBatchSize(),
         onFontFallback: () => showReaderError(t('doc.reader.fontFallback')),
         initialZoom: userReaderZoom ?? 1.0,
         // 沒手動調過才自動縮（直立且兩欄放不下時縮到塞滿欄寬，見 reader.js computeAutoFitZoom）
@@ -1482,6 +1498,22 @@ async function init() {
   // 啟動讀使用者選定的 preset slot
   loadCurrentPresetSlot();
   showStage('upload');
+  // 超過 90 天沒開啟的書籍工作階段自動清掉（不擋 UI、失敗靜默；規則見 epub-session-db.js）
+  pruneExpiredSessionsOnOpen();
+}
+
+// dev probe：spec 等清理跑完再檢查（production 不讀這個值）
+window.__skSessionPruneDone = null;
+function pruneExpiredSessionsOnOpen() {
+  window.__skSessionPruneDone = (async () => {
+    const r = await pruneExpiredEpubSessions();
+    if (r.removed.length > 0) {
+      console.log('[Shinkansen] expired book sessions removed:', r.removed.length);
+      // 舊版把全書術語表另存在 bookgloss_<指紋>；session 沒了這把 key 也不該留
+      try { await chrome.storage.local.remove(r.removed.map((h) => `bookgloss_${h}`)); } catch (_) { /* ignore */ }
+    }
+    return r;
+  })();
 }
 
 // 把 lib/i18n.js 的 dict 套到 [data-i18n*] 元素上,並訂閱 uiLanguage 變動 reapply。
@@ -2033,6 +2065,7 @@ async function _startTranslateImpl() {
   }
 
   translateAbortController = new AbortController();
+  resetTranslateCancelBtn();
   let summary;
   try {
     summary = await translateDocument(currentDoc, {
@@ -2799,6 +2832,7 @@ async function handleBookFile(file, kind, subtitleFormat = null) {
       if (Number.isFinite(session.costUSD)) epubCumulativeCostUSD = session.costUSD;
       if (Array.isArray(session.scanIgnored)) epubScanIgnored = hydrateScanIgnored(session.scanIgnored);
       if (Array.isArray(session.scanIgnoredDrift)) epubScanIgnoredDrift = new Set(session.scanIgnoredDrift.filter((x) => typeof x === 'string'));
+      if (session.tocTranslations) doc.tocTranslations = sanitizeTocTranslations(session.tocTranslations);
       if (restored > 0) {
         // 還原的完成章節預設不勾（續翻節奏）
         for (const c of doc.chapters) {
@@ -3118,6 +3152,7 @@ async function startEpubTranslate() {
 
   const selIdx = new Set(selected.map((c) => c.index));
   translateAbortController = new AbortController();
+  resetTranslateCancelBtn();
   // 本書累計費用逐批落地（code review 2026-09-11 §3.8-7）：原本只在整輪結束加總，
   // 翻到一半關頁 / reload 這輪費用整段蒸發。每次進度回呼把新增費用即時累進並排程
   // session 存檔（done 段落也一併落地，關頁重開不掉進度）；結束時只補最後差額
@@ -3165,7 +3200,6 @@ async function startEpubTranslate() {
       error: (err && err.message) || String(err),
     };
   }
-  translateAbortController = null;
   lastTranslateSummary = summary;
   epubCumulativeCostUSD += Math.max(0, (summary.cumulativeCostUSD || 0) - costAccounted);
 
@@ -3173,6 +3207,15 @@ async function startEpubTranslate() {
   // 快取命中的舊譯文重跑也治癒）。在 session 存檔 / 章節清單刷新之前
   const stripped = applyGlossaryAnnotationCleanup(currentDoc, currentArticleGlossary);
   if (stripped > 0) console.log('[Shinkansen] 術語表對照清理：', stripped, '處');
+
+  // EPUB 目錄：內文對不到的項目補翻（對得到的下載時直接重用內文譯文，不送翻）。
+  // 取消 / 整輪出錯就不補——下次翻譯會再檢查一次
+  if (!summary.error && !summary.cancelled && currentDoc === doc) {
+    await translateTocLabels(doc, {
+      modelOverride, engine, glossary, signal: translateAbortController ? translateAbortController.signal : undefined,
+    });
+  }
+  translateAbortController = null;
 
   // 續翻節奏：整章完成的自動取消勾選，下一輪預設只剩未翻章節
   for (const c of selected) {
@@ -3191,6 +3234,76 @@ async function startEpubTranslate() {
   // 譯後一致性掃描（v2.0.11）：option 預設開啟，翻譯回到章節清單後於背景執行，
   // 不擋 UI；發現問題時章節頁出現入口按鈕
   maybeRunConsistencyScan(doc);
+}
+
+// EPUB 譯本目錄翻譯（2026-12-24）：目錄項目的譯文以內文為準——項目文字與內文段落（標題優先）
+// 原文相同就直接重用那一段的譯文（epub-writer buildTocResolver，下載時才決定，永遠跟著內文
+// 最新狀態走）。這裡只處理「內文對不到」的項目（目錄寫「Chapter 1: Title」、內文標題拆成兩段
+// 之類）：整批送同一條 translateDocument pipeline（同模型 / 術語表 / 禁用詞 / 額外指令 / 快取），
+// 結果存 doc.tocTranslations 隨工作階段落地。只翻「指向的章節已有譯文」的項目；失敗不影響
+// 內文成果，該項目在譯本裡維持原文、下次翻譯再試
+async function translateTocLabels(doc, { modelOverride, engine, glossary, signal }) {
+  if (!doc || doc.kind !== 'epub' || !doc.toc) return 0;
+  let labels;
+  try { labels = collectUnresolvedTocLabels(doc); } catch (_) { return 0; }
+  if (labels.length === 0) return 0;
+  const blocks = labels.map((label, i) => ({
+    blockId: `toc-${i}`,
+    type: 'heading',
+    plainText: label,
+    epubSerializedText: label,
+    slots: [],
+    translation: null,
+    translationRaw: null,
+    translationStatus: 'pending',
+    translationError: null,
+  }));
+  const tocDoc = { kind: 'epub', meta: doc.meta, pages: [{ pageIndex: 0, chapterIndex: -1, blocks }] };
+  // 項目文字包含某個內文標題時，把該標題的譯法當術語帶上（排在書的術語表前面：同一原文以內文標題為準）
+  let hints = [];
+  try { hints = collectTocHeadingHints(doc, labels); } catch (_) { hints = []; }
+  const hintSources = new Set(hints.map((h) => h.source.toLowerCase()));
+  const tocGlossary = hints.length > 0
+    ? [...hints, ...(glossary || []).filter((g) => !hintSources.has(String(g.source || '').toLowerCase()))]
+    : glossary;
+  try {
+    const summary = await translateDocument(tocDoc, {
+      modelOverride,
+      engine,
+      glossary: tocGlossary,
+      signal,
+      filterGlossary: true,
+      extraForbiddenTerms: currentBookForbidden.length > 0 ? currentBookForbidden : null,
+      batchSize: await resolveDocBatchSize(),
+      extraPrompt: await docExtraPromptForLlm(),
+    });
+    if (currentDoc !== doc) return 0; // 使用者已換檔
+    if (Number.isFinite(summary.cumulativeCostUSD)) epubCumulativeCostUSD += summary.cumulativeCostUSD;
+  } catch (err) {
+    console.warn('[Shinkansen] 目錄項目翻譯失敗（譯本目錄該項維持原文）', err && err.message);
+    return 0;
+  }
+  if (!doc.tocTranslations) doc.tocTranslations = {};
+  let n = 0;
+  for (const b of blocks) {
+    if (b.translationStatus !== 'done' || typeof b.translation !== 'string' || !b.translation.trim()) continue;
+    // 與內文同一道術語表對照清理（模型自加的「譯名（原文）」）
+    const cleaned = stripGlossaryAnnotations(b.translation, currentArticleGlossary, b.plainText).text;
+    doc.tocTranslations[b.plainText] = cleaned.replace(/\s+/g, ' ').trim();
+    n++;
+  }
+  console.log('[Shinkansen] 目錄項目補翻：', n, '/', labels.length);
+  return n;
+}
+
+// 工作階段裡的目錄譯文（label → 譯文）只收字串對字串，其餘丟掉（匯入檔是外部資料）
+function sanitizeTocTranslations(obj) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof k === 'string' && typeof v === 'string' && v.trim()) out[k] = v;
+  }
+  return out;
 }
 
 // 重勾已翻章節的「真重翻」快取清除：以段落實際送翻文字（epubSerializedText，
@@ -4859,7 +4972,24 @@ async function extractGlossaryForBook(doc, { forceRefresh = false } = {}) {
 // schema 的搬遷);換檔 / 放棄時清簽章表
 let _sessionSavedSig = new Map();  // blockId -> { raw, plain, edited }
 
-async function persistEpubSession() {
+// 「放棄本書」進行中：任何存檔入口（排程 / 立即落地 / 直接呼叫）都不可再寫 session。
+// 放棄流程有好幾個 await（清快取 / 刪 session / 清舊 key），期間進行中的一致性掃描、
+// 設定儲存、預覽編輯都可能排新的存檔；最後 releaseCurrentDoc 一開頭又會把排程中的存檔
+// 立即落地——只在流程開頭清一次 timer 擋不住，剛刪掉的 session 會被寫回去
+let _sessionDiscarding = false;
+// 進行中的存檔（放棄流程要等它落地再刪，否則刪除可能排在它前面）
+let _sessionPersistInFlight = null;
+
+function persistEpubSession() {
+  if (_sessionDiscarding) return Promise.resolve();
+  const p = persistEpubSessionNow();
+  _sessionPersistInFlight = p;
+  const done = () => { if (_sessionPersistInFlight === p) _sessionPersistInFlight = null; };
+  p.then(done, done);
+  return p;
+}
+
+async function persistEpubSessionNow() {
   if (!isBookDoc(currentDoc) || !epubBookHash) return;
   // 首個 await 前同步快照差異(flushPendingSessionSave 依賴此語意)
   const changedBlocks = {};
@@ -4894,6 +5024,8 @@ async function persistEpubSession() {
     // 一致性掃描的略過清單（2026-07-10）：人工 review 決策也是工作成果
     scanIgnored: [...epubScanIgnored.values()],
     scanIgnoredDrift: [...epubScanIgnoredDrift],
+    // EPUB 目錄項目另外送翻的譯文（2026-12-24）：付費成果，隨工作階段走
+    tocTranslations: currentDoc.tocTranslations || {},
   }, { changedBlocks, removedBlockIds });
   if (ok) {
     for (const [id, rec] of Object.entries(changedBlocks)) _sessionSavedSig.set(id, rec);
@@ -4911,6 +5043,7 @@ async function persistEpubSession() {
 
 let _sessionSaveTimer = null;
 function scheduleEpubSessionSave() {
+  if (_sessionDiscarding) return;
   if (_sessionSaveTimer) clearTimeout(_sessionSaveTimer);
   _sessionSaveTimer = setTimeout(() => {
     _sessionSaveTimer = null;
@@ -4921,7 +5054,8 @@ function scheduleEpubSessionSave() {
 // 排程中的 session 存檔立即落地（2026-07-10）：debounce 800ms 內按「重新上傳」/
 // 換檔 / 關頁會讓最後一筆預覽編輯掉失。persistEpubSession 在首個 await 前同步
 // 快照 currentDoc 資料，releaseCurrentDoc 隨後清 state 不影響已捕捉內容。
-// 放棄本書翻譯不受影響——discardBookTranslation 自己先清 timer 才走清除流程
+// 放棄本書翻譯不受影響——discardBookTranslation 全程立著 _sessionDiscarding，
+// 排程與落地都不會動
 function flushPendingSessionSave() {
   if (!_sessionSaveTimer) return;
   clearTimeout(_sessionSaveTimer);
@@ -4949,19 +5083,29 @@ async function savePersistedBookGlossary(entries) {
 async function discardBookTranslation() {
   if (!isBookDoc(currentDoc)) return;
   if (!confirm(t(kindKey('confirm.discard')))) return;
-  // 取消排隊中的 session 存檔，避免 timer 在清除的 await 空檔把 session 又寫回去
-  if (_sessionSaveTimer) {
-    clearTimeout(_sessionSaveTimer);
-    _sessionSaveTimer = null;
+  // 整段流程期間擋掉所有 session 存檔（見 _sessionDiscarding 註解），並取消排隊中的那一筆
+  _sessionDiscarding = true;
+  try {
+    if (_sessionSaveTimer) {
+      clearTimeout(_sessionSaveTimer);
+      _sessionSaveTimer = null;
+    }
+    epubScanGen++; // 進行中的一致性掃描就地作廢，不再產生新的存檔來源
+    // 已經送出的存檔先等它落地，刪除才確定排在它後面
+    if (_sessionPersistInFlight) {
+      try { await _sessionPersistInFlight; } catch (_) { /* 存檔失敗不影響放棄 */ }
+    }
+    await clearEpubBlocksCache(currentDoc.chapters, { all: true });
+    await clearBookGlossaryExtractionCache(currentDoc);
+    await deleteEpubSession(epubBookHash);
+    const legacyKey = bookGlossStorageKey();
+    if (legacyKey) {
+      try { await chrome.storage.local.remove(legacyKey); } catch (_) { /* ignore */ }
+    }
+    releaseCurrentDoc();
+  } finally {
+    _sessionDiscarding = false;
   }
-  await clearEpubBlocksCache(currentDoc.chapters, { all: true });
-  await clearBookGlossaryExtractionCache(currentDoc);
-  await deleteEpubSession(epubBookHash);
-  const legacyKey = bookGlossStorageKey();
-  if (legacyKey) {
-    try { await chrome.storage.local.remove(legacyKey); } catch (_) { /* ignore */ }
-  }
-  releaseCurrentDoc();
   showStage('upload');
 }
 
@@ -4983,6 +5127,7 @@ function exportEpubSession() {
     costUSD: epubCumulativeCostUSD,
     scanIgnored: [...epubScanIgnored.values()],
     scanIgnoredDrift: [...epubScanIgnoredDrift],
+    tocTranslations: currentDoc.tocTranslations || {},
     blocks: collectSessionBlocks(currentDoc),
     // v2.0.52:失敗 block 診斷欄(blockId / 章節 / 錯誤訊息 / 原文)。匯入端不
     // hydrate(失敗是暫態);舊版匯入忽略未知欄位,向下相容
@@ -5022,6 +5167,8 @@ async function importEpubSession(file) {
     if (Number.isFinite(data.costUSD)) epubCumulativeCostUSD = data.costUSD;
     epubScanIgnored = hydrateScanIgnored(Array.isArray(data.scanIgnored) ? data.scanIgnored : []);
     epubScanIgnoredDrift = new Set((Array.isArray(data.scanIgnoredDrift) ? data.scanIgnoredDrift : []).filter((x) => typeof x === 'string'));
+    // 匯入 = 整包取代：檔案沒有這欄（舊版匯出）就清空，目錄項目下次翻譯時再補
+    currentDoc.tocTranslations = sanitizeTocTranslations(data.tocTranslations);
     for (const ch of currentDoc.chapters) {
       if (chapterDoneState(ch) === 'done') ch.selected = false;
     }

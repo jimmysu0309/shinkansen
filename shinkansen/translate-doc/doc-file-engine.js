@@ -28,7 +28,7 @@
 // renderBlockContent / session 存檔 / 一致性掃描全部原樣可用。
 
 import { collectChapterBlocks, getSerializerSK, EPUB_LIMITS, HAS_LETTER_RE } from './epub-engine.js';
-import { pickBlockOutput, editedHtmlToPlain } from './block-output.js';
+import { pickBlockOutput, editedHtmlToPlain, buildAnnotationRegex, escapeRegExp } from './block-output.js';
 // epub-writer 走 lazy import（buildTranslatedHtmlDoc 內）：該檔頂層有
 // new XMLSerializer()，頂層 import 會讓 Node 端 unit spec 無法載入本模組
 //（txt / md / CSV 解析是純函式，unit 測試直接 import 驗）
@@ -258,9 +258,13 @@ function splitOversized(para) {
   return out;
 }
 
-// 單行超長（整本書無換行的極端 txt）：句界切塊,句間空白保留為 gap
+// 單行超長（整本書無換行的極端 txt）：句界切塊。
+// 句界兩種：半形句末標點（. ! ? … ‥）必須後接空白或行尾（避開小數點 / 縮寫 / 網址）；
+// 全形句末標點（。！？）不要求後接空白——中日文句子之間本來就不留空白，要求空白等於
+// 整行找不到任何句界、6K 字單行變成 1 個 block。全形標點後緊跟的閉合引號 / 括號算同一句
+const SENTENCE_CHUNK_RE = /[^]*?(?:[.!?…‥](?=\s|$)|[。！？]+[」』）】〕》〉”’]*)|[^]+$/g;
 function pushSentenceChunks(out, line) {
-  const sentRe = /[^]*?[.!?。！？…‥](?=\s|$)|[^]+$/g;
+  const sentRe = new RegExp(SENTENCE_CHUNK_RE.source, 'g');
   let cur = '';
   let m;
   const flush = () => {
@@ -286,7 +290,7 @@ function pushSentenceChunks(out, line) {
 //   - 帶縮排的段落（清單項的續段等）：縮排當前綴保留，只送去掉縮排的文字
 //   - ATX 標題（#{1,6} + 空白）→ heading block；level ≤ 2 切新章節
 //   - 引用（行首 >）連續行合一 block，writer 重建「> 」前綴
-//   - 清單項（- * + / 數字. / 數字)）逐行一 block，原始 marker 當 prefix
+//   - 清單項（- * + / 數字. / 數字)）一項一 block（含緊接其後的續行），原始 marker 當 prefix
 //   - 空白行 / 純標點段 verbatim；其餘連續行合併為段落 block
 // 回傳 { segments, chapterBreaks }：chapterBreaks = [{ segIndex, title }]
 //（指向作為章節起點的 heading segment）
@@ -322,6 +326,8 @@ export function parseMdStructure(text) {
   const RE_QUOTE = /^\s{0,3}>/;
   const RE_LIST = /^(\s*(?:[-*+]|\d{1,9}[.)])[ \t]+)(\S.*)$/;
   const RE_BLANK = /^\s*$/;
+  // 分隔線 / setext 底線（--- *** ___ ===，字元間可有空白）
+  const RE_RULE = /^\s*([-*_=])(?:\s*\1){2,}\s*$/;
   const RE_REFDEF = /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*\S/;
   // 行首縮排寬度（只算半形空白與 tab；全形空白是內文不是縮排）
   const indentWidth = (l) => {
@@ -403,15 +409,31 @@ export function parseMdStructure(text) {
     const list = line.match(RE_LIST);
     if (list) listContent = indentWidth(list[1].replace(/\S/g, ' '));
     if (list && HAS_LETTER_RE.test(list[2])) {
+      // 清單項的續行（硬換行排版：項目文字折成多行，後續行緊接在下、沒有空白行）屬於
+      // 同一個項目，一起送翻——只收首行的話句子會從中間被切成兩個 block。續行到空白行 /
+      // 其他結構行（fence、標題、引用、下一個清單項、分隔線）為止；行首縮排是結構，
+      // 重建時由 linePrefix 補回
+      let j = i + 1;
+      while (j < lines.length
+        && !RE_BLANK.test(lines[j]) && !RE_FENCE.test(lines[j])
+        && !RE_ATX.test(lines[j]) && !RE_QUOTE.test(lines[j]) && !RE_LIST.test(lines[j])
+        && !RE_RULE.test(lines[j])) j++;
+      let itemText = list[2];
+      if (j > i + 1) {
+        const joined = [list[2], ...lines.slice(i + 1, j).map((l) => l.replace(/^[ \t]+/, ''))].join('\n');
+        // 超長項目不合併（維持逐行，交給後續段落路徑切塊）
+        if (joined.length <= BLOCK_MAX_CHARS) itemText = joined;
+        else j = i + 1;
+      }
       flushVerbatimTo(offsets[i]);
       segments.push({
-        block: { text: list[2], type: 'paragraph' },
-        src: lineSpan(i, i + 1),
+        block: { text: itemText, type: 'paragraph' },
+        src: lineSpan(i, j),
         prefix: list[1],
         linePrefix: ' '.repeat(list[1].length),
       });
-      consumeLines(i, i + 1);
-      i++;
+      consumeLines(i, j);
+      i = j;
       continue;
     }
     if (RE_BLANK.test(line)) {
@@ -595,7 +617,10 @@ function parseHtmlDoc(rawText, filename) {
  */
 export async function parseDocFile(file, kind, opts = {}) {
   const rawText = await decodeTextFile(file, kind === 'html' ? { ...opts, html: true } : opts);
-  if (kind === 'html') return parseHtmlDoc(rawText, file.name);
+  // HTML 也要先去 BOM：U+FEFF 留在字串開頭交給 DOMParser，會被當成 <!DOCTYPE> 之前的
+  // 文字內容——doctype 失效（quirks mode）、<head> 的內容被擠進 <body>（譯文檔的
+  // <title> / <style> / <meta> 全部跑位）。輸出一律 UTF-8，不需要補回 BOM
+  if (kind === 'html') return parseHtmlDoc(stripBom(rawText).text, file.name);
   const bom = stripBom(rawText);
   const eol = normalizeEol(bom.text);
   const structure = kind === 'md' ? parseMdStructure(eol.text) : parseTxtStructure(eol.text);
@@ -716,17 +741,54 @@ export function translatedDocFilename(originalName, kind) {
 // target 本身含括號對照（例「撲克牌通緝令（deck of cards）」）的條目視為刻意，不清。
 // EPUB / txt / md / html / subtitle 的 startEpubTranslate 翻完即套；PDF（譯文存
 // translationSegments）與網頁翻譯路徑不同，另案處理。
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 // 原文自帶的括號對照不是模型自加（code review 2026-09-11 §3.8-11）：原文
 // “FBI (Federal Bureau of Investigation)” 或 “the Bureau (FBI)” 這種 source 本身
 // 就在括號旁 / 括號內的段落，譯文「聯邦調查局（FBI）」是忠實翻譯，不能砍。
 // 判斷只看原文純文字：source 緊接左括號、或 source 被括號包住 → 該 entry 在
 // 這段跳過。方向是「有疑慮就不清」——清理本來只是安全網
-function sourceHasOwnAnnotation(plainText, source) {
-  if (typeof plainText !== 'string' || !plainText) return false;
-  const src = escapeRe(source);
-  return new RegExp(`${src}\\s*[（(]|[（(]\\s*${src}\\s*[）)]`, 'i').test(plainText);
+//
+// 規則預編譯（2026-12-24 E-O1，已量測）：原本每個 block × 每條術語都重建兩個 RegExp，
+// 5K block × 300 條術語同步跑在主執行緒約 1.9 秒。改成每份術語表編譯一次；比對前先用
+// 兩個「必要條件」字串檢查預篩（結果完全等價，只是不必要的 regex 不跑）：
+//   1. 整段沒有任何左括號 → 不可能有對照，整段跳過
+//   2. 譯名不含大小寫字母（中日韓譯名的常態）時，段落不含該譯名 → 這條跳過
+//     （譯名含大小寫字母的條目 regex 是大小寫不敏感比對，不能用 includes 預篩）
+function compileAnnotationRules(glossary) {
+  const rules = [];
+  for (const e of glossary) {
+    if (!e || typeof e.source !== 'string' || typeof e.target !== 'string') continue;
+    const target = e.target.trim();
+    const source = e.source.trim();
+    if (!target || !source || /[（(]/.test(target)) continue;
+    const src = escapeRegExp(source);
+    rules.push({
+      target,
+      // 譯名沒有大小寫之分 → includes 預篩與 'gi' regex 的必要條件一致
+      caseless: target.toLowerCase() === target && target.toUpperCase() === target,
+      // 比對實作在 block-output.js buildAnnotationRegex（與 epub-writer「對照只出現一次」共用）
+      re: buildAnnotationRegex(target, source, { flags: 'gi', loose: true }),
+      ownRe: new RegExp(`${src}\\s*[（(]|[（(]\\s*${src}\\s*[）)]`, 'i'),
+    });
+  }
+  return rules;
+}
+
+const HAS_OPEN_PAREN_RE = /[（(]/;
+
+function stripWithRules(text, rules, plainText) {
+  if (!HAS_OPEN_PAREN_RE.test(text)) return { text, count: 0 };
+  const hasPlain = typeof plainText === 'string' && plainText.length > 0;
+  let out = text;
+  let count = 0;
+  for (const r of rules) {
+    if (r.caseless && !out.includes(r.target)) continue;
+    r.re.lastIndex = 0;
+    if (!r.re.test(out)) continue;
+    if (hasPlain && r.ownRe.test(plainText)) continue;
+    r.re.lastIndex = 0;
+    out = out.replace(r.re, (_m, t, tok1, tok2, tok3) => { count++; return t + tok1 + tok2 + tok3; });
+  }
+  return { text: out, count };
 }
 
 /**
@@ -740,20 +802,7 @@ export function stripGlossaryAnnotations(text, glossary, plainText = '') {
   if (typeof text !== 'string' || !text || !Array.isArray(glossary) || glossary.length === 0) {
     return { text: text || '', count: 0 };
   }
-  let out = text;
-  let count = 0;
-  for (const e of glossary) {
-    if (!e || typeof e.source !== 'string' || typeof e.target !== 'string') continue;
-    const target = e.target.trim();
-    const source = e.source.trim();
-    if (!target || !source || /[（(]/.test(target)) continue;
-    if (sourceHasOwnAnnotation(plainText, source)) continue;
-    // 譯名與括號之間容忍 ⟦/N⟧ 類佔位符（譯名在 inline wrapper 內、對照落在 wrapper
-    // 外側：「⟦0⟧伊拉克⟦/0⟧（Iraq）」）——raw 與去標記後的 plain 才會清到同一處
-    const re = new RegExp(`(${escapeRe(target)})((?:\u27E6\\/?\\d+\u27E7)*)[ \u3000]?[（(]\\s*${escapeRe(source)}\\s*[）)]`, 'gi');
-    out = out.replace(re, (_m, t, tokens) => { count++; return t + tokens; });
-  }
-  return { text: out, count };
+  return stripWithRules(text, compileAnnotationRules(glossary), plainText);
 }
 
 /**
@@ -764,6 +813,8 @@ export function stripGlossaryAnnotations(text, glossary, plainText = '') {
  */
 export function applyGlossaryAnnotationCleanup(doc, glossary) {
   if (!doc || !Array.isArray(doc.chapters) || !Array.isArray(glossary) || glossary.length === 0) return 0;
+  const rules = compileAnnotationRules(glossary);
+  if (rules.length === 0) return 0;
   let total = 0;
   for (const ch of doc.chapters) {
     for (const b of ch.blocks) {
@@ -774,10 +825,10 @@ export function applyGlossaryAnnotationCleanup(doc, glossary) {
       // 對照、掃描端卻認為沒有。規則：兩欄都在時以 raw 為準——raw 清到才兩欄一起
       // 落地；raw 沒清到（對照落在 regex 搆不到的形態）plain 也不動，寧可保留對照
       // 也不讓兩欄漂移
-      const rawRes = typeof b.translationRaw === 'string'
-        ? stripGlossaryAnnotations(b.translationRaw, glossary, b.plainText) : null;
-      const plainRes = typeof b.translation === 'string'
-        ? stripGlossaryAnnotations(b.translation, glossary, b.plainText) : null;
+      const rawRes = typeof b.translationRaw === 'string' && b.translationRaw
+        ? stripWithRules(b.translationRaw, rules, b.plainText) : (typeof b.translationRaw === 'string' ? { text: '', count: 0 } : null);
+      const plainRes = typeof b.translation === 'string' && b.translation
+        ? stripWithRules(b.translation, rules, b.plainText) : (typeof b.translation === 'string' ? { text: '', count: 0 } : null);
       if (rawRes && plainRes) {
         if (rawRes.count > 0) {
           b.translationRaw = rawRes.text;

@@ -11,7 +11,9 @@
 //
 // key = 書指紋（全書 plainText 的 sha1，同 bookgloss_ 的指紋）。
 // value shape：
-//   { title, updatedAt,
+//   { title, updatedAt,              // updatedAt = 最後存檔時間
+//     lastOpenedAt,                  // 最後開啟時間（2026-12-24；載入與存檔都會更新）——
+//                                    // 超過 SESSION_MAX_IDLE_MS 沒開啟的工作階段自動刪除
 //     glossary: [...] | null,        // 全書術語表（含選項 flag）
 //     forbidden: [...] | null,       // 本書獨立禁用詞
 //     extraPrompt: string,           // 本文件額外翻譯指令（2026-07-27）
@@ -93,6 +95,8 @@ export async function loadEpubSession(bookHash) {
     // v1 整包記錄的內嵌 blocks 為底,v2 per-block 記錄疊上(較新)
     const blocks = { ...((meta && meta.blocks) || {}) };
     for (let i = 0; i < keys.length; i++) blocks[keys[i][1]] = vals[i];
+    // 開啟即更新「最後開啟時間」（只讀不改的開書也算使用中，不該被自動過期清掉）
+    if (meta) await markEpubSessionOpened(bookHash);
     return { ...(meta || {}), blocks };
   } catch (err) {
     console.warn('[Shinkansen] epub session load failed', err && err.message);
@@ -112,7 +116,9 @@ export async function saveEpubSession(bookHash, meta, { changedBlocks = {}, remo
     const db = await openDb();
     const tx = db.transaction([STORE, BLOCKS_STORE], 'readwrite');
     const { blocks: _legacyEmbedded, ...metaOnly } = meta;
-    tx.objectStore(STORE).put({ ...metaOnly, updatedAt: Date.now() }, bookHash);
+    // 存檔必然發生在書開著的時候：最後開啟時間一併更新（meta 是整筆覆寫，不寫會被洗掉）
+    const now = Date.now();
+    tx.objectStore(STORE).put({ ...metaOnly, updatedAt: now, lastOpenedAt: now }, bookHash);
     const bstore = tx.objectStore(BLOCKS_STORE);
     for (const [blockId, rec] of Object.entries(changedBlocks || {})) {
       bstore.put(rec, [bookHash, blockId]);
@@ -140,6 +146,79 @@ export async function deleteEpubSession(bookHash) {
   } catch (err) {
     console.warn('[Shinkansen] epub session delete failed', err && err.message);
     return false;
+  }
+}
+
+// ─── 自動過期（2026-12-24 Jimmy 定：超過 90 天沒開啟的工作階段自動刪除，不加新畫面）────
+// 工作階段沒有管理入口，翻過的每一本書都永久留在 IndexedDB（整本譯文可達數 MB）。
+// 基準只認「最後開啟時間」lastOpenedAt。這個欄位上線前存下的舊紀錄沒有它：一律當作現在
+// 並補寫，從升級後第一次開文件翻譯頁起算 90 天——不拿最後存檔時間 updatedAt 代替。
+// 舊紀錄分不出「90 天內開過但沒有新存檔」的書，用 updatedAt 會在升級當下、使用者毫無機會
+// 先開啟的情況下就把書刪掉；刪除無法復原，寧可晚 90 天清。時間在未來（改過系統時鐘）視為使用中
+export const SESSION_MAX_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** 工作階段的「最後開啟時間」（毫秒）；沒有（舊紀錄）回 null，由清理流程補寫為現在 */
+export function sessionLastActiveAt(meta) {
+  const v = meta?.lastOpenedAt;
+  return (typeof v === 'number' && Number.isFinite(v) && v > 0) ? v : null;
+}
+
+/** 把一本書的最後開啟時間更新為現在（meta 其他欄位不動）。失敗靜默 */
+export async function markEpubSessionOpened(bookHash, now = Date.now()) {
+  if (!bookHash) return false;
+  try {
+    const db = await openDb();
+    const tx = db.transaction([STORE], 'readwrite');
+    const store = tx.objectStore(STORE);
+    const req = store.get(bookHash);
+    req.onsuccess = () => {
+      if (req.result) store.put({ ...req.result, lastOpenedAt: now }, bookHash);
+    };
+    await txDone(tx);
+    return true;
+  } catch (err) {
+    console.warn('[Shinkansen] epub session touch failed', err && err.message);
+    return false;
+  }
+}
+
+/**
+ * 刪除超過 maxIdleMs 沒開啟的工作階段（meta + 該書全部段落紀錄）。文件翻譯頁開啟時呼叫一次。
+ * 整個掃描 + 刪除在同一個 transaction 內：與同時進行的開書（markEpubSessionOpened）不會交錯出
+ * 「剛開啟的書被刪」。
+ * @returns {Promise<{ removed: string[], stamped: number }>} removed = 被刪的書指紋；
+ *   stamped = 沒有時間戳、這次補寫為現在的筆數。任何錯誤靜默回空結果（清理是加值功能）
+ */
+export async function pruneExpiredEpubSessions({ now = Date.now(), maxIdleMs = SESSION_MAX_IDLE_MS } = {}) {
+  const out = { removed: [], stamped: 0 };
+  try {
+    const db = await openDb();
+    const tx = db.transaction([STORE, BLOCKS_STORE], 'readwrite');
+    const store = tx.objectStore(STORE);
+    const bstore = tx.objectStore(BLOCKS_STORE);
+    const cursorReq = store.openCursor();
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor) return;
+      const bookHash = cursor.key;
+      const meta = cursor.value;
+      const last = sessionLastActiveAt(meta);
+      if (last == null) {
+        // 沒有任何時間戳：當作現在，補寫後從此刻起算
+        cursor.update({ ...meta, lastOpenedAt: now });
+        out.stamped++;
+      } else if (now - last > maxIdleMs) {
+        cursor.delete();
+        if (typeof bookHash === 'string') bstore.delete(blocksRange(bookHash));
+        out.removed.push(bookHash);
+      }
+      cursor.continue();
+    };
+    await txDone(tx);
+    return out;
+  } catch (err) {
+    console.warn('[Shinkansen] epub session prune failed', err && err.message);
+    return { removed: [], stamped: 0 };
   }
 }
 

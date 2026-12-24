@@ -25,7 +25,27 @@ export const LIMITS = Object.freeze({
 });
 
 // 已知不支援的 PDF 樣態（SPEC §17.2）——抽完文字後再判斷
-const SCANNED_PDF_TEXT_THRESHOLD = 50; // 整份 < 50 個非空白字 → 視為掃描檔
+const SCANNED_PDF_TEXT_THRESHOLD = 50; // 整份抽到的文字 < 50 字 → 視為掃描檔
+// 中日韓文字的門檻較低（2026-12-24 Jimmy 定）：一個漢字 / 假名 / 諺文音節承載的資訊量
+// 遠高於一個拉丁字母，短的單頁中文 PDF（公告、收據、證明，二三十字很常見）用 50 字門檻
+// 會被當成掃描檔拒收。依「抽到的文字本身是什麼文字系統」判斷，與翻譯目標語言無關
+const SCANNED_PDF_TEXT_THRESHOLD_CJK = 15;
+const SCAN_LETTER_RE = /\p{L}/gu;
+const SCAN_CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * 抽到的文字是否少到要視為掃描檔。純函式，export 供 unit spec 直接驗。
+ * @param {number} totalChars — 整份抽到的字元數（與原本的計數相同：各 text run 字串長度總和）
+ * @param {string} sampleText — 抽到的文字（只需前段；totalChars 低於一般門檻時就是全文）
+ */
+export function isScannedByTextAmount(totalChars, sampleText = '') {
+  if (totalChars >= SCANNED_PDF_TEXT_THRESHOLD) return false;
+  const letters = (sampleText.match(SCAN_LETTER_RE) || []).length;
+  const cjk = (sampleText.match(SCAN_CJK_RE) || []).length;
+  // 以中日韓文字為主（佔字母的一半以上）才用較低門檻；夾幾個漢字的短英文不算
+  const cjkDominant = letters > 0 && cjk * 2 >= letters;
+  return totalChars < (cjkDominant ? SCANNED_PDF_TEXT_THRESHOLD_CJK : SCANNED_PDF_TEXT_THRESHOLD);
+}
 const GARBLED_FONT_NON_PRINTABLE_RATIO = 0.5; // 非 ASCII printable / 控制字元比例 > 50% → 字型映射不完整
 const TINY_RUN_MIN_FONT_SIZE = 1.5; // 低於此字級的 text run 視為隱藏文字，不進版面 IR
 const ROTATED_PAGE_DOMINANT_RATIO = 0.8; // 丟掉的旋轉 run 佔全部 run ≥ 80% → 整頁旋轉內容，不是掃描檔
@@ -161,6 +181,8 @@ async function extractRawDoc(pdfDoc, file, onProgress, options) {
 
   const pages = [];
   let totalChars = 0;
+  // 掃描檔判斷用的文字樣本：只需要「字數不到一般門檻」那種情況的全文，收到上限就不再累加
+  let scanSample = '';
   let nonPrintable = 0;
   let printable = 0;
   let droppedRotatedTotal = 0;
@@ -380,6 +402,7 @@ async function extractRawDoc(pdfDoc, file, onProgress, options) {
       });
 
       totalChars += item.str.length;
+      if (scanSample.length < SCANNED_PDF_TEXT_THRESHOLD * 4) scanSample += item.str;
       for (const ch of item.str) {
         const cp = ch.codePointAt(0);
         if (cp < 32 || cp === 127) {
@@ -412,7 +435,7 @@ async function extractRawDoc(pdfDoc, file, onProgress, options) {
 
   // 偵測掃描 PDF / 字型亂碼（SPEC §17.2）
   const warnings = [];
-  if (totalChars < SCANNED_PDF_TEXT_THRESHOLD) {
+  if (isScannedByTextAmount(totalChars, scanSample)) {
     // 內容流本身整頁旋轉（沒設 /Rotate 的橫式掃描 / 匯出）：run 全被當旋轉丟掉，字數不到門檻——
     // 這不是掃描檔，訊息要說實話（真正支援整頁旋轉內容是另一輪的事）
     if (droppedRotatedTotal > 0 && droppedRotatedTotal >= (droppedRotatedTotal + keptRunsTotal) * ROTATED_PAGE_DOMINANT_RATIO) {

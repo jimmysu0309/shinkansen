@@ -120,3 +120,28 @@ export function resolveBlockFragment(SK, b, override, { renderPlain } = {}) {
   }
   return null;
 }
+
+// ─── 「譯名＋括號原文」對照的比對（單一實作，2026-12-24 code review E-D1）───────
+// 兩個消費端：doc-file-engine stripGlossaryAnnotations（模型自加對照的清理，寬鬆：全半形
+// 括號、括號前可有一個空白、括號內容前後可有空白）與 epub-writer computeAnnotationDedupe
+//（「對照只出現一次」，嚴格：術語表欄位字面）。原本各寫各的——前者容忍譯名與括號之間的
+// 佔位符、後者用純字串 indexOf，譯名被行內標記包住（「⟦0⟧伊拉克⟦/0⟧（Iraq）」）時後者只改到
+// 去標記的純文字、改不到含佔位符的 raw，下載成品留下重複對照。
+// 佔位符容忍點（兩端共用）：譯名與括號之間、括號內容的前後。只認配對型 ⟦N⟧ / ⟦/N⟧——
+// 原子型 ⟦*N⟧ 是圖片 / 換行等實體內容，夾在中間就不是同一組對照
+export const INLINE_TOKEN_SRC = '(?:\\u27E6\\/?\\d+\\u27E7)';
+export const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * @param {string} lead  括號前的字串（譯名）
+ * @param {string} inner 括號內的字串（原文）
+ * @param {{ flags?: string, loose?: boolean }} [opts]
+ * @returns {RegExp} capture：1 = lead、2 = lead 與括號之間的佔位符、3 / 4 = 括號內容前 / 後的佔位符
+ */
+export function buildAnnotationRegex(lead, inner, { flags = 'g', loose = false } = {}) {
+  const T = `(${INLINE_TOKEN_SRC}*)`;
+  const open = loose ? '[ \\u3000]?[（(]' : '（';
+  const close = loose ? '[）)]' : '）';
+  const pad = loose ? '\\s*' : '';
+  return new RegExp(`(${escapeRegExp(lead)})${T}${open}${T}${pad}${escapeRegExp(inner)}${pad}${T}${close}`, flags);
+}

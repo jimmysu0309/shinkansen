@@ -970,6 +970,7 @@
 
     'doc.translating.title': '翻譯中',
     'doc.translating.btn.cancel': '取消',
+    'doc.translating.btn.cancelling': '取消中，等待目前這一批完成',
     'doc.translating.progress.count': '{translated} / {total} 段',
     'doc.translating.progress.eta': '預估剩餘 {time}',
     'doc.translating.progress.cost': '累計 ${cost}',
@@ -2110,6 +2111,7 @@
 
     'doc.translating.title': '翻译中',
     'doc.translating.btn.cancel': '取消',
+    'doc.translating.btn.cancelling': '正在取消，等待当前这一批完成',
     'doc.translating.progress.count': '{translated} / {total} 段',
     'doc.translating.progress.eta': '预计剩余 {time}',
     'doc.translating.progress.cost': '累计 ${cost}',
@@ -3249,6 +3251,7 @@
 
     'doc.translating.title': 'Translating',
     'doc.translating.btn.cancel': 'Cancel',
+    'doc.translating.btn.cancelling': 'Cancelling, waiting for the current batch to finish',
     'doc.translating.progress.count': '{translated} / {total} segments',
     'doc.translating.progress.eta': '~{time} remaining',
     'doc.translating.progress.cost': 'Total ${cost}',
@@ -4388,6 +4391,7 @@
 
     'doc.translating.title': '翻訳中',
     'doc.translating.btn.cancel': 'キャンセル',
+    'doc.translating.btn.cancelling': 'キャンセル中、現在のバッチの完了を待っています',
     'doc.translating.progress.count': '{translated} / {total} セグメント',
     'doc.translating.progress.eta': '残り約 {time}',
     'doc.translating.progress.cost': '累計 ${cost}',
@@ -5527,6 +5531,7 @@
 
     'doc.translating.title': '번역 중',
     'doc.translating.btn.cancel': '취소',
+    'doc.translating.btn.cancelling': '취소 중, 현재 배치가 끝나기를 기다리는 중',
     'doc.translating.progress.count': '{translated} / {total} 단락',
     'doc.translating.progress.eta': '남은 시간 약 {time}',
     'doc.translating.progress.cost': '누적 ${cost}',
@@ -6665,6 +6670,7 @@
 
     'doc.translating.title': 'Traduciendo',
     'doc.translating.btn.cancel': 'Cancelar',
+    'doc.translating.btn.cancelling': 'Cancelando, esperando a que termine el lote actual',
     'doc.translating.progress.count': '{translated} / {total} segmentos',
     'doc.translating.progress.eta': 'Quedan ~{time}',
     'doc.translating.progress.cost': 'Total ${cost}',
@@ -7803,6 +7809,7 @@
 
     'doc.translating.title': 'Traduction en cours',
     'doc.translating.btn.cancel': 'Annuler',
+    'doc.translating.btn.cancelling': 'Annulation, en attente de la fin du lot en cours',
     'doc.translating.progress.count': '{translated} / {total} segments',
     'doc.translating.progress.eta': '~{time} restant',
     'doc.translating.progress.cost': 'Total ${cost}',
@@ -8941,6 +8948,7 @@
 
     'doc.translating.title': 'Übersetzung läuft',
     'doc.translating.btn.cancel': 'Abbrechen',
+    'doc.translating.btn.cancelling': 'Wird abgebrochen, warte auf Abschluss des aktuellen Stapels',
     'doc.translating.progress.count': '{translated} / {total} Segmente',
     'doc.translating.progress.eta': 'noch ~{time}',
     'doc.translating.progress.cost': 'Gesamt ${cost}',

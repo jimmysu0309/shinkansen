@@ -170,7 +170,7 @@ Document translation works in desktop browsers, on iPhone and iPad, and in the i
 - **Per-chapter translation**: after parsing, a chapter list shows word counts and estimated cost per chapter; translate a chapter or two to check quality before continuing — finished chapters hit the cache and are never billed again
 - **Post-translation consistency scan**: after each round, drift ("same source term, multiple translations") is detected automatically; unify with one click and feed the fix back into the glossary
 - **Preview and editing**: per-chapter and whole-book preview, click-to-edit paragraphs, search & replace (one match at a time or all at once, with undo), original-text comparison view
-- **Automatic session saving**: translation progress, glossary, and accumulated cost are saved locally as a bundle; closing and reopening the page restores everything, and sessions can be exported to a file and imported on another computer
+- **Automatic session saving**: translation progress, glossary, and accumulated cost are saved locally as a bundle; closing and reopening the page restores everything, and sessions can be exported to a file and imported on another computer; books not opened for more than 90 days are cleaned up automatically
 - **Translated book download**: the translation is written back into the original book structure (CSS / images / fonts and untranslated chapters preserved as-is), in monolingual or bilingual format; 100 MB limit, DRM-protected books are rejected
 
 **Word (.docx) file translation**:

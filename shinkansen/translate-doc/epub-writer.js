@@ -12,7 +12,8 @@
 //
 // 未翻章節 / 失敗 block：保留原文原樣（部分譯本下載天然支援）。
 
-import { resolveBlockFragment } from './block-output.js';
+import { resolveBlockFragment, buildAnnotationRegex, INLINE_TOKEN_SRC, pickBlockOutput, editedHtmlToPlain } from './block-output.js';
+import { tocLabelElements, tocLabelText, resolvePath, dirOf } from './epub-engine.js';
 
 const XML_SER = new XMLSerializer();
 const XML_DECL = '<?xml version="1.0" encoding="utf-8"?>\n';
@@ -222,43 +223,42 @@ const ANNOTATED_RE = /^(.+)（(.+)）\s*$/;
 const CJK_EDGE_RE = /[㐀-鿿豈-﫿]/;
 const LATIN_EDGE_RE = /[A-Za-z0-9]/;
 
-// 批次 8 H6:回傳 { text, nextFrom }(與 epub-scan.js spliceCjkAware 同做法——
-// 兩檔是同一份事實雙實作)。原本 caller 用 `idx + keep.length + 2` 猜前進步長,
-// 「X（Y）X（Y）」背靠背對照時下一個出現的開頭被跳過而漏替換
-function spliceWithCjkSpacing(text, start, end, keep) {
-  const before = text.slice(0, start);
-  const after = text.slice(end);
-  let mid = keep;
-  if (before && CJK_EDGE_RE.test(before[before.length - 1]) && LATIN_EDGE_RE.test(mid[0] || '')) {
-    mid = ' ' + mid;
-  }
-  if (after && LATIN_EDGE_RE.test(mid[mid.length - 1] || '') && CJK_EDGE_RE.test(after[0])) {
-    mid = mid + ' ';
-  }
-  return { text: before + mid + after, nextFrom: before.length + mid.length };
-}
+// 邊界補空格看的是「可見字元」：含佔位符的 raw 裡，替換片段旁邊可能是 ⟦N⟧ 標記，
+// 跳過標記看真正相鄰的文字——raw 與去標記的純文字才會補在同一處
+const TRAILING_TOKENS_RE = new RegExp(`${INLINE_TOKEN_SRC}+$`);
+const LEADING_TOKENS_RE = new RegExp(`^${INLINE_TOKEN_SRC}+`);
 
-// text 內 full 的所有出現替換成 keep（含邊界補空格）；skipFirst 時第一個出現保留
-function replaceOccurrences(text, full, keep, skipFirst) {
-  if (!text || !text.includes(full)) return { text, changed: false, sawAny: false };
-  let out = text;
-  let from = 0;
-  let first = true;
+// text 內「lead（inner）」對照的所有出現替換成 keep（含邊界補空格）；skipFirst 時第一個
+// 出現保留。re 來自 block-output.js buildAnnotationRegex（嚴格形式，與術語表欄位字面一致，
+// 容忍佔位符夾在譯名與括號之間 / 括號內容前後）——純文字與含佔位符的 raw 走同一條，
+// 被行內標記包住的譯名（「⟦0⟧伊拉克⟦/0⟧（Iraq）」）raw 也改得到。夾在中間的佔位符原樣
+// 保留在 keep 後面（配對不破）。
+// 回傳 count = 看到的出現數（含保留的第一個）：呼叫端用來確認 raw 與純文字對得上
+function replaceAnnotations(text, re, keep, skipFirst) {
+  if (!text) return { text, changed: false, count: 0 };
+  re.lastIndex = 0;
+  let out = '';
+  let cursor = 0;
+  let count = 0;
   let changed = false;
-  while (true) {
-    const idx = out.indexOf(full, from);
-    if (idx === -1) break;
-    if (skipFirst && first) {
-      first = false;
-      from = idx + full.length;
-      continue;
-    }
-    const spliced = spliceWithCjkSpacing(out, idx, idx + full.length, keep);
-    out = spliced.text;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    count++;
+    if (m[0].length === 0) { re.lastIndex++; continue; }
+    if (skipFirst && count === 1) continue;
+    const before = out + text.slice(cursor, m.index);
+    const tokens = m[2] + m[3] + m[4];
+    const after = text.slice(m.index + m[0].length);
+    const prev = before.replace(TRAILING_TOKENS_RE, '').slice(-1);
+    const next = (tokens + after).replace(LEADING_TOKENS_RE, '')[0] || '';
+    let mid = keep;
+    if (prev && CJK_EDGE_RE.test(prev) && LATIN_EDGE_RE.test(mid[0] || '')) mid = ' ' + mid;
+    if (next && LATIN_EDGE_RE.test(mid[mid.length - 1] || '') && CJK_EDGE_RE.test(next)) mid = mid + ' ';
+    out = before + mid + tokens;
+    cursor = m.index + m[0].length;
     changed = true;
-    from = spliced.nextFrom; // 批次 8 H6:實際前進位置,背靠背對照不漏替換
   }
-  return { text: out, changed, sawAny: true };
+  return { text: changed ? out + text.slice(cursor) : text, changed, count };
 }
 
 export function computeAnnotationDedupe(epubDoc, glossary) {
@@ -285,7 +285,11 @@ export function computeAnnotationDedupe(epubDoc, glossary) {
     let targetTok = m[1];
     if (src && stripTitle(m[1]) === src) { sourceTok = m[1]; targetTok = m[2]; }
     else if (src && stripTitle(m[2]) === src) { sourceTok = m[2]; targetTok = m[1]; }
-    rules.push({ full: e.target, keep: e.dedupeKeep === 'target' ? targetTok : sourceTok, seen: false });
+    rules.push({
+      re: buildAnnotationRegex(m[1], m[2]),
+      keep: e.dedupeKeep === 'target' ? targetTok : sourceTok,
+      seen: false,
+    });
   }
   if (rules.length === 0) return out;
 
@@ -305,8 +309,8 @@ export function computeAnnotationDedupe(epubDoc, glossary) {
         while ((node = walker.nextNode())) {
           if (!node.nodeValue) continue;
           for (const rule of rules) {
-            const rt = replaceOccurrences(node.nodeValue, rule.full, rule.keep, !rule.seen);
-            if (rt.sawAny) rule.seen = true;
+            const rt = replaceAnnotations(node.nodeValue, rule.re, rule.keep, !rule.seen);
+            if (rt.count > 0) rule.seen = true;
             if (rt.changed) {
               node.nodeValue = rt.text;
               editedChanged = true;
@@ -320,17 +324,21 @@ export function computeAnnotationDedupe(epubDoc, glossary) {
       let raw = b.translationRaw || '';
       let changed = false;
       for (const rule of rules) {
-        // seen 以 plain translation 為準（raw 同步替換；佔位符不會落在對照字串
-        // 中間——對照整段是同一文字節點的內容）。首次出現保留完整對照
+        // seen 以 plain translation 為準，raw 同步替換。首次出現保留完整對照。
+        // raw 與純文字看到的出現數必須一致才兩欄一起改；對不上（佔位符落在 regex
+        // 容忍點以外，例如把譯名從中切開）就兩欄都不動——寧可多留一個對照，也不讓
+        // 預覽 / 下載（讀 raw）與掃描（讀純文字）看到不同內容
         const seenBefore = rule.seen;
-        const rt = replaceOccurrences(t, rule.full, rule.keep, !seenBefore);
-        t = rt.text;
-        if (rt.sawAny) rule.seen = true;
-        if (rt.changed) changed = true;
+        const rt = replaceAnnotations(t, rule.re, rule.keep, !seenBefore);
+        if (rt.count > 0) rule.seen = true;
+        if (!rt.changed) continue;
         if (raw) {
-          const rr = replaceOccurrences(raw, rule.full, rule.keep, !seenBefore);
-          if (rr.changed) { raw = rr.text; changed = true; }
+          const rr = replaceAnnotations(raw, rule.re, rule.keep, !seenBefore);
+          if (rr.count !== rt.count) continue;
+          raw = rr.text;
         }
+        t = rt.text;
+        changed = true;
       }
       if (changed) out.set(b.blockId, { translation: t, translationRaw: raw });
     }
@@ -468,11 +476,177 @@ function escapeXml(s) {
     .replace(/"/g, '&quot;');
 }
 
-// EPUB2 → 3 升級：從章節清單（TOC 標題已解析）生成 EPUB3 必備的 nav 文件
-export function buildNavDoc(epubDoc, targetLanguage) {
+// ─── 目錄翻譯（2026-12-24 Jimmy 定：譯本的目錄也要翻）──────────
+// 原本內文翻了、目錄（nav 文件 / NCX）維持原文。目錄項目的譯文必須與內文對應標題一致，
+// 所以優先重用內文段落的譯文（同一段文字只有一份譯文）：
+//   1. 項目指向的章節內，原文與項目文字相同的段落（標題優先）→ 用該段的最終輸出
+//     （含手動編輯與「對照只出現一次」後處理，與下載的內文同一份）
+//   2. 全書任何章節的標題段落原文相同 → 用該標題的譯文
+//   3. 都對不到 → epubDoc.tocTranslations（index.js 翻譯流程另外送翻的結果）
+//   4. 還是沒有 → 維持原文
+// 項目指向的章節沒有任何譯文（沒勾選 / 還沒翻）時一律維持原文：目錄與內文同進退
+const tocKey = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+// 已翻段落的最終輸出（純文字）。與 applyBlockTranslation 同一條優先鏈（pickBlockOutput）
+function blockPlainOutput(b, override) {
+  if (!b || b.translationStatus !== 'done') return null;
+  const picked = pickBlockOutput(b, override);
+  if (!picked) return null;
+  if (picked.source === 'edited') return oneLine(editedHtmlToPlain(picked.value)) || null;
+  const plain = override?.translation ?? b.translation;
+  return (typeof plain === 'string' && oneLine(plain)) || null;
+}
+
+/**
+ * 目錄項目譯文解析器。resolve(label, path) 回：
+ *   null                         維持原文（指向的章節沒有譯文 / 項目是空的）
+ *   { text, source: 'body' }     重用內文段落的譯文
+ *   { text, source: 'extra' }    另外送翻的結果
+ *   { text: null, source: 'missing' }  該翻但還沒有譯文（index.js 據此決定要送翻哪些）
+ */
+export function buildTocResolver(epubDoc, dedupe = null) {
+  const byChapter = new Map(); // 章節路徑 → Map(原文 key → 譯文)
+  const headings = new Map();  // 全書標題 原文 key → 譯文
+  const doneChapters = new Set();
+  for (const ch of epubDoc.chapters || []) {
+    let own = null;
+    for (const headingPass of [true, false]) {
+      for (const b of ch.blocks) {
+        if ((b.type === 'heading') !== headingPass) continue;
+        const out = blockPlainOutput(b, dedupe ? dedupe.get(b.blockId) : null);
+        if (!out) continue;
+        doneChapters.add(ch.href);
+        const key = tocKey(b.plainText);
+        if (!key) continue;
+        if (!own) { own = new Map(); byChapter.set(ch.href, own); }
+        if (!own.has(key)) own.set(key, out);
+        if (headingPass && !headings.has(key)) headings.set(key, out);
+      }
+    }
+  }
+  const extra = epubDoc.tocTranslations || {};
+  return {
+    resolve(label, path) {
+      const key = tocKey(label);
+      if (!key) return null;
+      if (path ? !doneChapters.has(path) : doneChapters.size === 0) return null;
+      const own = path ? byChapter.get(path) : null;
+      const hit = (own && own.get(key)) || headings.get(key);
+      if (hit) return { text: hit, source: 'body' };
+      const tr = Object.prototype.hasOwnProperty.call(extra, label) ? extra[label] : null;
+      if (typeof tr === 'string' && oneLine(tr)) return { text: oneLine(tr), source: 'extra' };
+      return { text: null, source: 'missing' };
+    },
+  };
+}
+
+/** 該翻但內文對不到、也還沒另外翻過的目錄項目文字（去重，維持目錄順序） */
+export function collectUnresolvedTocLabels(epubDoc) {
+  const entries = (epubDoc && epubDoc.toc && epubDoc.toc.entries) || [];
+  if (entries.length === 0) return [];
+  const resolver = buildTocResolver(epubDoc);
+  const seen = new Set();
+  const out = [];
+  for (const { label, path } of entries) {
+    if (seen.has(label)) continue;
+    const r = resolver.resolve(label, path);
+    if (r && r.source === 'missing') { seen.add(label); out.push(label); }
+  }
+  return out;
+}
+
+/**
+ * 另外送翻目錄項目時帶給模型的對照：項目文字「包含」某個已翻內文標題的原文時（目錄寫
+ * 「Chapter Two: The Journey」、內文標題只有「The Journey」），把該標題的 原文→譯文 當術語帶上，
+ * 譯出來的目錄項目才會沿用內文標題的譯法，不會同一個標題兩種翻法。
+ * 只收指向章節（沒有連結的項目則全書）內的標題；回 [{ source, target }]（去重）
+ */
+export function collectTocHeadingHints(epubDoc, labels) {
+  const want = new Set(labels);
+  if (want.size === 0) return [];
+  const byPath = new Map();
+  for (const ch of epubDoc.chapters || []) byPath.set(ch.href, ch);
+  const out = [];
+  const seen = new Set();
+  for (const { label, path } of (epubDoc.toc && epubDoc.toc.entries) || []) {
+    if (!want.has(label)) continue;
+    const lk = tocKey(label);
+    const chapters = path ? [byPath.get(path)].filter(Boolean) : (epubDoc.chapters || []);
+    for (const ch of chapters) {
+      for (const b of ch.blocks) {
+        if (b.type !== 'heading') continue;
+        const hk = tocKey(b.plainText);
+        // 單一字元的標題（「I」「A」）當術語會到處誤中，不收
+        if (hk.length < 2 || hk === lk || !lk.includes(hk)) continue;
+        const target = blockPlainOutput(b, null);
+        const source = oneLine(b.plainText);
+        if (!target || seen.has(source)) continue;
+        seen.add(source);
+        out.push({ source, target });
+      }
+    }
+  }
+  return out;
+}
+
+// 把譯文寫回一份目錄文件（nav 文件或 NCX）。來源文字每次都重新解析——不沿用任何已改過的
+// DOM，重複下載 / 切換單語雙語 / 改了術語表再下載都從原文開始套（idempotent）。
+// 項目內含圖片等非文字內容時不動（textContent 會把它們洗掉）。回傳改寫後的字串；沒有任何
+// 項目被改回 null
+function translateTocDocument(sourceText, kind, baseDir, resolver) {
+  const doc = new DOMParser().parseFromString(sourceText, kind === 'ncx' ? 'application/xml' : 'application/xhtml+xml');
+  if (!doc || doc.getElementsByTagName('parsererror').length > 0) return null;
+  let changed = 0;
+  for (const { el, href } of tocLabelElements(doc, kind)) {
+    const label = tocLabelText(el);
+    if (!label) continue;
+    const r = resolver.resolve(label, href ? resolvePath(baseDir, href) || null : null);
+    if (!r || !r.text || r.text === label) continue;
+    if (el.querySelector && el.querySelector('img, svg, math, object, video, audio')) continue;
+    el.textContent = r.text;
+    changed++;
+  }
+  if (changed === 0) return null;
+  let out = XML_SER.serializeToString(doc);
+  if (/^\s*<\?xml/i.test(sourceText) && !/^\s*<\?xml/i.test(out)) out = XML_DECL + out;
+  return out;
+}
+
+const U8_DECODER = new TextDecoder('utf-8');
+function entryText(u8) {
+  let text = U8_DECODER.decode(u8);
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  return text;
+}
+
+// nav 文件 / NCX 兩份目錄都套。nav 文件若同時是內文章節且這次有譯文寫入，來源用「已套完
+// 內文譯文」的序列化結果（modified 內那份），否則用 zip 內的原檔
+function applyTocTranslations(epubDoc, resolver, modified) {
+  const toc = epubDoc.toc;
+  if (!toc) return 0;
+  let applied = 0;
+  for (const [path, kind] of [[toc.navPath, 'nav'], [toc.ncxPath, 'ncx']]) {
+    if (!path) continue;
+    const u8 = epubDoc.zip.entries[path];
+    const source = modified.has(path) ? modified.get(path) : (u8 ? entryText(u8) : null);
+    if (source == null) continue;
+    const out = translateTocDocument(source, kind, dirOf(path), resolver);
+    if (out != null) { modified.set(path, out); applied++; }
+  }
+  return applied;
+}
+
+// EPUB2 → 3 升級：從章節清單（TOC 標題已解析）生成 EPUB3 必備的 nav 文件。
+// resolver（buildTocResolver）有給時章節標題用譯文——與 NCX / 內文標題同一份
+export function buildNavDoc(epubDoc, targetLanguage, resolver = null) {
+  const titleOf = (c) => {
+    const r = resolver ? resolver.resolve(c.title, c.href) : null;
+    return (r && r.text) || c.title;
+  };
   const items = epubDoc.chapters
     .filter((c) => c.title)
-    .map((c) => `      <li><a href="${escapeXml(encodeHrefPath(hrefRelativeToOpfDir(c.href, epubDoc.opf.dir)))}">${escapeXml(c.title)}</a></li>`)
+    .map((c) => `      <li><a href="${escapeXml(encodeHrefPath(hrefRelativeToOpfDir(c.href, epubDoc.opf.dir)))}">${escapeXml(titleOf(c))}</a></li>`)
     .join('\n');
   const lang = escapeXml(targetLanguage || epubDoc.meta.language || 'en');
   return `${XML_DECL}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${lang}" xml:lang="${lang}">
@@ -533,6 +707,9 @@ export function buildTranslatedEpub(epubDoc, targetLanguage, opts = {}) {
     }
   }
 
+  // 目錄項目的譯文解析（內文段落譯文已定案後才建：要吃到手動編輯與 dedupe 後處理）
+  const tocResolver = buildTocResolver(epubDoc, dedupe);
+
   // 2) EPUB2 → 3 升級：生成 nav 文件（既有 nav item 就不重複生成）
   let navFilename = null;
   let navPath = null;
@@ -544,8 +721,11 @@ export function buildTranslatedEpub(epubDoc, targetLanguage, opts = {}) {
       navFilename = 'sk-' + navFilename;
       navPath = epubDoc.opf.dir ? `${epubDoc.opf.dir}/${navFilename}` : navFilename;
     }
-    modified.set(navPath, buildNavDoc(epubDoc, targetLanguage));
+    modified.set(navPath, buildNavDoc(epubDoc, targetLanguage, tocResolver));
   }
+
+  // 2.5) 目錄（nav 文件 / NCX）翻譯：重用內文標題譯文，對不到的用另外送翻的結果
+  applyTocTranslations(epubDoc, tocResolver, modified);
 
   // 3) OPF 更新（語言 + 可選升級）
   const updatedOpf = buildUpdatedOpf(epubDoc.opf.text, targetLanguage, { upgradeTo3, navFilename });

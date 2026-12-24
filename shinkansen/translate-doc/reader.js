@@ -19,7 +19,7 @@
 // 直接讓 reader 走 pdf-renderer 同一條 path
 
 import { renderPageToCanvas } from './pdf-engine.js';
-import { translateSingleBlock } from './translate.js';
+import { translateDocument } from './translate.js';
 import { buildBilingualPdf } from './pdf-renderer.js';
 import { TRANSLATABLE_TYPES } from './block-types.js';
 import * as pdfjsLib from '../lib/vendor/pdfjs/pdf.min.mjs';
@@ -98,7 +98,7 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
   const CANCELLED = Symbol('cancelled');
   const cancelled = new Promise((resolve) => { _cancelCurrentRender = () => resolve(CANCELLED); });
   const orCancel = (p) => Promise.race([p, cancelled]);
-  const { modelOverride, engine, glossary, extraPrompt = null, onFailedCountChange = () => {}, onFontFallback = null } = opts;
+  const { modelOverride, engine, glossary, extraPrompt = null, batchSize = null, onFailedCountChange = () => {}, onFontFallback = null } = opts;
   let currentZoom = opts.initialZoom || 1.0;
   // autoFit：使用者還沒手動調過縮放（index.js 判斷）→ 第一頁尺寸就位時套 computeAutoFitZoom
   const { autoFit = false, fitLandscape = false, onZoomChange = null } = opts;
@@ -118,6 +118,7 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
   let translatedBytes = null;
   let translatedFilename = null;
   let translatedPdfDoc = null;
+  let retryAbort = null; // 進行中的「重試失敗段落」；destroy 時中止
   // destroy 後的 async 收尾守門：retryAllFailed 逐 block 打付費 API 可跑數十秒，
   // 使用者中途「重新上傳」換檔 → destroy() 只 null 掉變數擋不住 loop 續跑
   // (照燒 API + regenerate 在已死 handle 上重建 PDF.js doc 永久洩漏)
@@ -377,33 +378,51 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
     getTranslatedPdfBytes() { return translatedBytes; },
     getTranslatedPdfFilename() { return translatedFilename; },
     async retryAllFailed() {
-      // 收集所有 failed block(帶所在頁索引),逐個 translateSingleBlock
-      const failed = [];
+      // 失敗段落重試與主翻譯走同一條 translateDocument（blockFilter 只挑失敗段）：分批、輸出語言
+      // 驗證、佔位符修復、用量紀錄都是同一份實作。原本這裡另有一套「一段一個請求」的送翻：
+      // 一整批 50 段失敗時按一次重試就送 50 個請求，兩套邏輯也各修各的
+      const failed = new Map(); // block → 所在頁索引
       for (let pi = 0; pi < doc.pages.length; pi++) {
         for (const b of doc.pages[pi].blocks) {
-          if (TRANSLATABLE_TYPES.has(b.type) && b.translationStatus === 'failed') {
-            failed.push({ block: b, pageIdx: pi });
-          }
+          if (TRANSLATABLE_TYPES.has(b.type) && b.translationStatus === 'failed') failed.set(b, pi);
         }
+      }
+      if (failed.size === 0) return { total: 0, success: 0 };
+      // 已換檔（destroy）時中止，不再繼續燒 API
+      retryAbort = new AbortController();
+      try {
+        await translateDocument(doc, {
+          modelOverride, engine, glossary, extraPrompt, batchSize,
+          signal: retryAbort.signal,
+          blockFilter: (b) => failed.has(b),
+        });
+      } catch (err) {
+        // 整輪失敗（例：引擎不支援文件翻譯）：被重設成待翻的段落標回失敗，重試入口才不會消失
+        const msg = (err && err.message) || String(err);
+        for (const b of failed.keys()) {
+          if (b.translationStatus !== 'done') { b.translationStatus = 'failed'; b.translationError = msg; }
+        }
+      } finally {
+        retryAbort = null;
       }
       let success = 0;
       const successPages = new Set();  // review G5:只重繪含重翻成功 block 的頁
-      for (const { block, pageIdx } of failed) {
-        if (destroyed) return { total: failed.length, success }; // 已換檔，停止燒 API
-        const r = await translateSingleBlock(block, { modelOverride, engine, glossary, extraPrompt, filename: doc.meta?.filename || null });
-        if (r.ok) { success++; successPages.add(pageIdx); }
+      for (const [block, pageIdx] of failed) {
+        if (block.translationStatus === 'done') { success++; successPages.add(pageIdx); }
       }
+      if (destroyed) return { total: failed.size, success };
       // 至少有 1 個重翻成功 → 重建譯文 PDF + 只重繪變動頁
       if (success > 0 && !destroyed) {
         await regenerateTranslatedPdf();
         if (!destroyed) await rerenderRightColumn(successPages);
       }
       if (!destroyed) emitFailedCount();
-      return { total: failed.length, success };
+      return { total: failed.size, success };
     },
     renderAllPages,  // 批次驗收 / debug 工具用,production 不呼叫(review G5)
     destroy() {
       destroyed = true;
+      if (retryAbort) retryAbort.abort();
       sync.destroy();
       leftIO.disconnect();
       rightIO.disconnect();

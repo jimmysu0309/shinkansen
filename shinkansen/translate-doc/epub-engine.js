@@ -144,7 +144,7 @@ export function resolvePath(baseDir, href) {
   return parts.join('/');
 }
 
-function dirOf(path) {
+export function dirOf(path) {
   const i = path.lastIndexOf('/');
   return i === -1 ? '' : path.slice(0, i);
 }
@@ -417,6 +417,90 @@ function parseTocTitles(entries, opfDir, manifest, spineTocId) {
   return titleByPath;
 }
 
+// ─── 目錄項目（譯本的目錄翻譯用，2026-12-24）──────────────
+// nav 文件 / NCX 內「目錄項目文字」所在的元素。解析（收集要翻的項目）與譯本重建
+//（epub-writer 把譯文寫回）共用這一份列舉——兩邊各寫各的，寫回時就會對不上解析時看到的項目。
+//   nav 文件：<nav> 內的 <a>、沒有連結的項目 <li><span>、nav 自己的標題 h1–h6；
+//     頁碼清單（epub:type="page-list"）不收——項目是頁碼（含羅馬數字 iv / xii），不是文字
+//   NCX：每個 navPoint 自己那一層的 navLabel > text（巢狀 navPoint 各自列舉）；
+//     docTitle（書名）不收——與 OPF 的 dc:title 一致維持原文
+// @returns {Array<{ el: Element, href: string|null }>}
+const EPUB_OPS_NS = 'http://www.idpf.org/2007/ops';
+export function tocLabelElements(doc, kind) {
+  const out = [];
+  if (!doc) return out;
+  if (kind === 'ncx') {
+    for (const np of doc.getElementsByTagNameNS('*', 'navPoint')) {
+      let labelEl = null;
+      let contentEl = null;
+      for (const c of np.children) {
+        if (!labelEl && c.localName === 'navLabel') labelEl = c;
+        else if (!contentEl && c.localName === 'content') contentEl = c;
+      }
+      const textEl = labelEl ? [...labelEl.children].find((c) => c.localName === 'text') : null;
+      if (textEl) out.push({ el: textEl, href: contentEl ? contentEl.getAttribute('src') : null });
+    }
+    return out;
+  }
+  for (const nav of doc.getElementsByTagNameNS('*', 'nav')) {
+    const type = nav.getAttributeNS(EPUB_OPS_NS, 'type') || nav.getAttribute('epub:type') || '';
+    if (type.split(/\s+/).includes('page-list')) continue;
+    for (const a of nav.getElementsByTagNameNS('*', 'a')) out.push({ el: a, href: a.getAttribute('href') });
+    for (const li of nav.getElementsByTagNameNS('*', 'li')) {
+      for (const c of li.children) if (c.localName === 'span') out.push({ el: c, href: null });
+    }
+    for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+      for (const h of nav.getElementsByTagNameNS('*', tag)) out.push({ el: h, href: null });
+    }
+  }
+  return out;
+}
+
+/** 目錄項目的比對用文字（空白收斂）。解析與寫回共用 */
+export function tocLabelText(el) {
+  return normalizeText(el && el.textContent);
+}
+
+/** zip entry → 解析後的 XML 文件（解析失敗回 null）。epub-writer 重建目錄時重用 */
+export function parseEpubXmlEntry(u8, mime) {
+  return u8 ? parseXml(decodeEntryText(u8), mime) : null;
+}
+
+// 收集全書的目錄項目：{ navPath, ncxPath, entries: [{ label, path }] }。
+// nav 文件與 NCX 兩份都收（EPUB3 常同時帶 NCX 給舊閱讀器；parseTocTitles 只在 nav 文件
+// 沒東西時才讀 NCX 是為了章節標題，這裡是為了兩份目錄都要翻）。path = 項目指向的章節檔
+//（zip 內路徑，無連結的項目為 null）；沒有字母的項目（純數字 / 符號）不收
+function collectTocInfo(entries, opfDir, manifest, spineTocId) {
+  const info = { navPath: null, ncxPath: null, entries: [] };
+  const push = (doc, kind, baseDir) => {
+    for (const { el, href } of tocLabelElements(doc, kind)) {
+      const label = tocLabelText(el);
+      if (!label || !HAS_LETTER_RE.test(label)) continue;
+      info.entries.push({ label, path: href ? resolvePath(baseDir, href) || null : null });
+    }
+  };
+  const navItem = manifest.find((m) => (m.properties || '').split(/\s+/).includes('nav'));
+  if (navItem) {
+    const navPath = resolvePath(opfDir, navItem.href);
+    const doc = parseEpubXmlEntry(entries[navPath], 'application/xhtml+xml');
+    if (doc) {
+      info.navPath = navPath;
+      push(doc, 'nav', dirOf(navPath));
+    }
+  }
+  const ncxItem = (spineTocId && manifest.find((m) => m.id === spineTocId))
+    || manifest.find((m) => m.mediaType === 'application/x-dtbncx+xml');
+  if (ncxItem) {
+    const ncxPath = resolvePath(opfDir, ncxItem.href);
+    const doc = parseEpubXmlEntry(entries[ncxPath], 'application/xml');
+    if (doc) {
+      info.ncxPath = ncxPath;
+      push(doc, 'ncx', dirOf(ncxPath));
+    }
+  }
+  return info;
+}
+
 // ─── front / back matter 啟發式（章節清單「一鍵排除」候選）────
 // 關鍵字兩側要求非字母（code review 2026-09-11 §3.8-12）：原本無詞邊界，
 // stock_market.xhtml（toc）/ navy.xhtml（nav）/ discovery.xhtml（cover）正文章
@@ -509,6 +593,9 @@ export async function parseEpub(file, onProgress = () => {}, opts = {}) {
   }
 
   const titleByPath = parseTocTitles(entries, opfDir, manifest, spineTocId);
+  // 目錄項目（譯本目錄翻譯用）。目錄壞掉不影響內文翻譯：失敗就當作沒有目錄
+  let toc = { navPath: null, ncxPath: null, entries: [] };
+  try { toc = collectTocInfo(entries, opfDir, manifest, spineTocId); } catch (_) { /* 維持空目錄 */ }
 
   // 逐章解析
   const chapters = [];
@@ -578,6 +665,10 @@ export async function parseEpub(file, onProgress = () => {}, opts = {}) {
     stats: { totalChars },
     zip: { entries },
     opf: { path: opfPath, dir: opfDir, text: opfText },
+    // 目錄項目與其譯文。tocTranslations：內文對不到的項目另外送翻的結果（label → 譯文），
+    // 由 index.js 翻譯流程填入、隨工作階段存檔；對得到內文段落的項目不進這張表（直接重用內文譯文）
+    toc,
+    tocTranslations: {},
     chapters,
     // translateDocument / collectGlossaryInputParts 相容形狀：pages[] = 章節
     pages: chapters.map((c) => ({ pageIndex: c.index, chapterIndex: c.index, blocks: c.blocks })),
