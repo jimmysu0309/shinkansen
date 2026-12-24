@@ -41,15 +41,17 @@
     const maxMs = YT.rawSegments.length > 0
       ? YT.rawSegments[YT.rawSegments.length - 1].startMs : 0;
     const video   = YT.videoEl || document.querySelector('video');
-    const curS    = video ? video.currentTime.toFixed(1) : '0.0';
+    // 播放位置一律走 _contentTimeMs（廣告中 / 沒有 video → null）
+    const nowMs   = _contentTimeMs(video);
+    const curS    = nowMs != null ? (nowMs / 1000).toFixed(1) : '—';
     const speed   = video ? `${video.playbackRate}x` : '—';
     const config  = YT.config || DEFAULT_YT_CONFIG;
     // v1.2.40: buffer = translatedUpToMs - video.currentTime（正數=超前備妥，負數=字幕追不上）
     // v1.2.59: 若當前視窗 API 還在飛（translatingWindows）且尚未完成（translatedWindows 不含），
     //          buffer 顯示「翻譯中…」，不顯示因 translatedUpToMs 提前佔位造成的虛假正值。
-    const bufMs   = video ? YT.translatedUpToMs - video.currentTime * 1000 : 0;
-    const _curWinStart = video
-      ? Math.floor(video.currentTime * 1000 / ((config.windowSizeS || 30) * 1000)) * ((config.windowSizeS || 30) * 1000)
+    const bufMs   = nowMs != null ? YT.translatedUpToMs - nowMs : 0;
+    const _curWinStart = nowMs != null
+      ? Math.floor(nowMs / ((config.windowSizeS || 30) * 1000)) * ((config.windowSizeS || 30) * 1000)
       : 0;
     const _curWinTranslating = YT.translatingWindows?.has(_curWinStart);
     const _curWinDone        = YT.translatedWindows?.has(_curWinStart);
@@ -171,9 +173,10 @@
         : /[一-鿿]/.test(text)
     );
     if (YT.isAsr) {
-      const video = document.querySelector('video');
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const cue = _findActiveCue(currentMs);
+      // 廣告中 / 讀不到播放位置 → 畫面上不會有我們的譯文
+      const currentMs = _contentTimeMs();
+      if (currentMs == null) return false;
+      const cue = _findActiveCue(Math.floor(currentMs));
       // displayCues 的譯文欄位是 targetText（舊寫 cue.text 永遠 undefined → ASR 路徑永遠判
       // 「畫面沒中文」，拖進度條後「翻譯中…」先閃出來再被 overlay 蓋掉，2026-09-11 修）
       return !!(cue && inTarget(cue.targetText));
@@ -301,6 +304,13 @@
     // 詳見 _scheduleMwebCcRetry 註解)
     _mwebCcRetryTimer:        null,
     _mwebCcRetries:           0,
+    // 視窗翻譯嘗試紀錄：windowStartMs → { startedAt, failed }。「原生字幕該不該藏」據此判斷
+    // 目前視窗是否翻譯失敗 / 遲遲沒回（見 _shouldHideNativeCaptions）。成功的視窗不留紀錄
+    // （translatedWindows 已記）
+    windowAttempts:           new Map(),
+    // 「從目前播放位置重啟翻譯」被要求時正在播廣告（播放位置不可信）→ 記下來，廣告結束後
+    // 第一次 timeupdate 補做（見 _restartFromCurrentPosition）
+    _restartAfterAd:          false,
   };
 
   // ─── 工具 ──────────────────────────────────────────────────
@@ -333,6 +343,9 @@
     asrSegConsumed:           { on: 'sourceSwitch cacheClear stop',                 init: () => new Set() },
     // 進行中的工作。cacheClear 刻意不清：讓當前 session 延續，in-flight 完成後由世代比對擋寫回
     translatingWindows:       { on: 'sourceSwitch stop spaNav activate',            init: () => new Set() },
+    // 嘗試紀錄跟著視窗簿記走：譯文被清掉的情境全部重來
+    windowAttempts:           { on: 'sourceSwitch cacheClear stop spaNav activate', init: () => new Map() },
+    _restartAfterAd:          { on: 'stop spaNav activate',                         init: () => false },
     pendingQueue:             { on: 'sourceSwitch stop spaNav',                     init: () => new Map() },
     flushing:                 { on: 'stop',                                         init: () => false },
     // 字幕來源身份（XHR listener 收到新字幕時寫入）
@@ -694,16 +707,58 @@
     if (YT.active && !YT.ccPaused) {
       // translateYouTubeSubtitles 已啟動但在等待（rawSegments 剛被填入）
       // 直接觸發當前視窗的翻譯
-      const video = document.querySelector('video');
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const config = YT.config || await getYtConfig();
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
+      if (!YT.config) await getYtConfig();
       _debugUpdate(`XHR 攔截 ${segments.length} 條字幕（至 ${Math.round(lastMs / 1000)}s），開始翻譯`);
-      if (_shouldShowTranslatingStatus()) showCaptionStatus(SK.t('yt.status.translating'));
-      translateWindowFrom(windowStartMs);
+      _restartFromCurrentPosition('captions-arrived');
     }
   });
+
+  // ─── 播放位置：單一讀取點 ─────────────────────────────────
+  // 正片時間軸上的目前播放位置（ms）。讀不到可信的值時回 null：
+  //   - 沒有 <video>
+  //   - 廣告播放中（廣告與正片共用同一個 <video>，currentTime 是廣告自己的時間，照它決定
+  //     翻哪個視窗 / 顯示哪條 cue 都會錯）
+  // 所有「依播放位置做決定」的地方一律走這裡，不直接讀 video.currentTime——歷史上只有 overlay
+  // 與 timeupdate 兩處守了廣告，其餘（字幕資料到達、拖進度條、CC 重開、清快取、批次大小）
+  // 都拿廣告的時間去算，片頭廣告期間字幕資料一到就翻錯視窗，廣告結束後正片開頭反而沒譯文。
+  // video 參數：不傳 = 目前掛監聽的 video，沒有就找頁面上的；明確傳 null = 視為沒有 video
+  function _contentTimeMs(video = SK.YT.videoEl || document.querySelector('video')) {
+    if (!video) return null;
+    if (_isAdPlaying()) return null;
+    const t = Number(video.currentTime);
+    return Number.isFinite(t) ? t * 1000 : null;
+  }
+  SK._ytContentTimeMs = _contentTimeMs;   // regression spec 用
+
+  // ─── 從目前播放位置（重新）啟動翻譯：單一入口 ───────────────
+  // 字幕資料剛到 / 啟動時已有字幕 / 拖進度條 / CC 重開 / 清快取後，做的是同一件事：把翻譯
+  // 起點對齊「目前播放位置所在的視窗」並立刻翻那個視窗。原本五處各抄一份，細節各自 drift
+  // （有的不重設 translatedUpToMs、有的不看視窗是否已翻就顯示「翻譯中…」、都不看廣告）。
+  // 呼叫端只負責自己的前置條件（active / ccPaused / 有沒有字幕資料）。
+  // 廣告播放中播放位置不可信 → 不啟動，記 _restartAfterAd，廣告結束後第一次 timeupdate 補做
+  // （onVideoTimeUpdate）。回傳 translateWindowFrom 的 promise；延後時回 null
+  function _restartFromCurrentPosition(reason) {
+    const YT = SK.YT;
+    if (_isAdPlaying()) {
+      if (!YT._restartAfterAd) SK.sendLog('info', 'youtube', 'restart deferred until ad ends', { reason });
+      YT._restartAfterAd = true;
+      return null;
+    }
+    YT._restartAfterAd = false;
+    const currentMs = _contentTimeMs() ?? 0;   // 沒有 <video>（播放器還沒掛）→ 從頭
+    const config = YT.config || DEFAULT_YT_CONFIG;
+    const windowSizeMs = (config.windowSizeS || 30) * 1000;
+    const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
+    // 不論向前或向後一律重設翻譯起點（translateWindowFrom 會再推到視窗終點；已翻視窗直接跳過）
+    YT.translatedUpToMs = windowStartMs;
+    _debugUpdate(`${reason} → 翻譯起點 ${Math.round(windowStartMs / 1000)}s`);
+    // 尚未翻譯的視窗才顯示「翻譯中…」；畫面已有譯文 / 字幕本來就是目標語言也不顯示
+    if (!YT.translatedWindows.has(windowStartMs) && _shouldShowTranslatingStatus()) {
+      showCaptionStatus(SK.t('yt.status.translating'));
+    }
+    return translateWindowFrom(windowStartMs);
+  }
+  SK._ytRestartFromCurrentPosition = _restartFromCurrentPosition;   // regression spec 用
 
   // ─── 強制重載字幕（CC toggle）────────────────────────────────
   // rawSegments=0 時，CC 字幕資料可能已存在 YouTube 播放器記憶體中，
@@ -752,6 +807,10 @@
   // rawSegments 一進來(timedtext 攔到)重試自然停止;stop / SPA reset 清 timer。
   // v1.10.46: 機制平台共用——桌面（.ytp-subtitles-button）路徑各分支結尾同樣排重試，
   // bridge 確認有字幕但 5s 沒 XHR（tick5）也排；函式名保留 Mweb 前綴是歷史緣由。
+  // 廣告播放中不動 CC、也不扣次數：重試額度是留給「廣告結束後播放器還沒發字幕請求」用的。
+  // 廣告期間照打的話，超過一分鐘的片頭廣告會把 20 次用完（每 3 秒對著廣告把 CC 關了再開），
+  // 正片開始時已經沒有人再催字幕；額度用完的收尾還會誤報「沒有字幕」。
+  // 遇廣告時 timer 照排（每 3 秒回頭看一次），只是不做事——廣告一結束下一次就真的重試
   const MWEB_CC_RETRY_MS = 3000;
   const MWEB_CC_MAX_RETRIES = 20;
 
@@ -762,6 +821,7 @@
     YT._mwebCcRetryTimer = setTimeout(() => {
       YT._mwebCcRetryTimer = null;
       if (!YT.active || YT.rawSegments.length > 0) return; // 已停止 / 字幕已到 → 不再試
+      if (_isAdPlaying()) { _scheduleMwebCcRetry(); return; } // 廣告中：原地延後，不扣次數
       YT._mwebCcRetries = (YT._mwebCcRetries || 0) + 1;
       YT._autoCcToggled = false; // 允許 enable 分支再跑(廣告期間那次不算數)
       SK.sendLog('info', 'youtube', 'mweb CC retry', { attempt: YT._mwebCcRetries });
@@ -864,6 +924,13 @@
 
   async function forceSubtitleReload() {
     if (_deferReloadWhilePopupOpen()) return; // issue #68：播放器 / 頁面選單開著就先不動 CC
+    // 廣告播放中不動 CC（開的會是廣告自己的字幕、重載也只作用在廣告上）：改排重試，
+    // 廣告結束後由重試接手（重試在廣告期間不扣次數，見 _scheduleMwebCcRetry）
+    if (_isAdPlaying()) {
+      SK.sendLog('info', 'youtube', 'forceSubtitleReload deferred: ad playing');
+      _scheduleMwebCcRetry();
+      return;
+    }
     const btn = document.querySelector('.ytp-subtitles-button');
     if (!btn) {
       // 結構特徵 fallback:CC 按鈕不存在(mweb 播放器 UI 沒有此按鈕)→ player API 路徑。
@@ -1389,16 +1456,42 @@
   // Pure function：單純看 tracks + activeTrack + targetLanguage + hints，不 mutate STATE、不 dispatch。
   // 副作用由 _runCaptionTrackChooser 包裹 + activate flow 決定。
   // 回傳的 sourceLanguage 給 caller 傳遞給 background ASR prompt {sourceLanguage} placeholder 用。
-  const _TARGET_NATIVE_LANGS = {
-    'zh-TW': ['zh-TW', 'zh-Hant', 'zh-HK'],
-    'zh-CN': ['zh-CN', 'zh-Hans'],
-    'en':    ['en', 'en-US', 'en-GB'],
-    'ja':    ['ja', 'ja-JP'],
-    'ko':    ['ko', 'ko-KR'],
-    'es':    ['es', 'es-ES', 'es-MX'],
-    'fr':    ['fr', 'fr-FR', 'fr-CA'],
-    'de':    ['de', 'de-DE'],
+  // 「哪些字幕語言碼算目標語言」的單一資料源。兩個判斷共用，都由這裡導出：
+  //   1) chooser P1：有沒有「目標語言的原生字幕軌」可以直接切過去（_isTargetNativeLang）
+  //   2) 字幕已是目標語言就不翻（_isTargetReadableLang；YouTube / Drive / X 共用）
+  // 原本是兩張各自列舉地區碼的表，列的內容不一樣（一張有 es-419 / en-AU / fr-CH、另一張沒有）：
+  // 那些地區的字幕軌在 (1) 不被當成目標語言 → 往下走到「原音就是目標語、沒有目標語字幕軌」
+  // → 把使用者正在看的字幕關掉，但 (2) 明明認得它。
+  // 規則：
+  //   - 中文：繁簡同屬 base lang `zh`，只能逐碼列舉。native = 目標語言本身的書寫系統；
+  //     readable = 不是原生但不必翻（v2.0.72 產品決策：繁中使用者可直接讀簡中字幕。
+  //     僅字幕路徑；整頁翻譯的簡中段落仍照翻）。只標 `zh` 的軌分不出繁簡，另走
+  //     _AMBIGUOUS_LANGS_BY_TARGET 看內容補判
+  //   - 其他目標語言：地區變體（en-AU / es-419 / fr-CH / de-AT…）都是同一個語言，以 base lang
+  //     比對，不列舉地區碼——新增非中文目標語言不必改這裡
+  const _ZH_CAPTION_LANGS_BY_TARGET = {
+    'zh-TW': { native: ['zh-TW', 'zh-Hant', 'zh-HK', 'zh-MO'], readable: ['zh-Hans', 'zh-CN', 'zh-SG'] },
+    'zh-CN': { native: ['zh-CN', 'zh-Hans', 'zh-SG'],          readable: [] },
   };
+  const _langBase = (code) => String(code || '').toLowerCase().split(/[-_]/)[0];
+  // 語言碼相等或是其子標籤（zh-Hant-HK 算 zh-Hant），不分大小寫
+  const _langCodeIn = (code, list) => {
+    const lc = String(code || '').toLowerCase();
+    return list.some(x => { const xl = x.toLowerCase(); return lc === xl || lc.startsWith(xl + '-'); });
+  };
+  function _isTargetNativeLang(code, target) {
+    if (!code || !target) return false;
+    const zh = _ZH_CAPTION_LANGS_BY_TARGET[target];
+    if (zh) return _langCodeIn(code, zh.native);
+    return _langBase(code) === _langBase(target);
+  }
+  function _isTargetReadableLang(code, target) {
+    if (_isTargetNativeLang(code, target)) return true;
+    const zh = _ZH_CAPTION_LANGS_BY_TARGET[target];
+    return !!(zh && code && _langCodeIn(code, zh.readable));
+  }
+  SK._ytIsTargetNativeLang = _isTargetNativeLang;       // regression spec 用
+  SK._ytIsTargetReadableLang = _isTargetReadableLang;
 
   // 模糊 base-lang:URL / track metadata 不足以分辨繁簡(YouTube 對部分人工字幕只標
   // base lang `zh`,不附 -Hant / -Hans variant),target=zh-TW / zh-CN 時必須看字幕
@@ -1411,10 +1504,6 @@
     'zh-TW': new Set(['zh']),
     'zh-CN': new Set(['zh']),
   };
-
-  function _resolveTargetNativeLangs(targetLanguage) {
-    return _TARGET_NATIVE_LANGS[targetLanguage] || [targetLanguage];
-  }
 
   // 從 tracks 挑出「影片原音」的 ASR 軌（源語推導的單一資料源）。
   // 回傳 { track: <ASR track> | null, asrCount, via: 'single' | 'default-index' | 'audio-lang' | 'first-fallback' | 'none' }
@@ -1530,14 +1619,13 @@
     if (!Array.isArray(tracks) || tracks.length === 0) {
       return { action: 'noop', reason: 'no-tracks' };
     }
-    const targetLangs = _resolveTargetNativeLangs(targetLanguage);
     const sourceAsr = _pickSourceAsrTrack(tracks, hints);
     // 非原音的 ASR（配音 ASR）不算任何語言的原生候選：P1 / P1.5 只看手動軌 + 原音 ASR
     const isNativeCandidate = t => t.kind !== 'asr' || t === sourceAsr.track;
 
     // P1: target lang 原生 track（手動任意 / ASR 限原音）。不分單語/雙語都優先切到 native target；
     // bilingualMode 下使用者後續手動切到非 target 軌時 Shinkansen 才接管翻譯+overlay。
-    const p1 = tracks.find(t => targetLangs.includes(t.languageCode) && isNativeCandidate(t));
+    const p1 = tracks.find(t => _isTargetNativeLang(t.languageCode, targetLanguage) && isNativeCandidate(t));
     if (p1) {
       const activeIsP1 = activeTrack
         && activeTrack.languageCode === p1.languageCode
@@ -2193,9 +2281,9 @@
     //   non-ASR + 純中文:不藏(native segment 內已被替換成中文)
     // 動態例外:caption 已是 target lang(skip-translate 路徑)→ overlay 不會有內容,
     //         強制不藏 native CC,避免整片空白(OHAjc-ayhus 類:全 manual + active=target + bilingual)
-    const captionInTarget = _shouldSkipBecauseAlreadyInTarget();
-    const shouldHideNative = (bilingual || SK.YT.isAsr) && !captionInTarget;
-    _setAsrHidingMode(shouldHideNative);
+    // 再加一層：目前播放位置所在的視窗翻譯失敗 / 遲遲沒回 → 暫時不藏，讓使用者至少看得到
+    // 原文字幕（判斷本體見 _shouldHideNativeCaptions；timeupdate / seeked / 視窗收尾都會重算）
+    _syncNativeCaptionHiding(bilingual);
     // 確保 host 存在(ASR 在 captionsXHR 已 _ensureOverlay 過,non-ASR 雙語進入這條路徑首次需要)
     if (bilingual) _ensureOverlay();
     // commit 5c.6:用 host attribute + CSS rule(_setAsrHidingMode 內注入的 stylesheet)
@@ -2232,6 +2320,58 @@
   }
   // 暴露給 spec 用(youtube-bilingual-overlay 路徑 A regression)
   SK._applyBilingualMode = _applyBilingualMode;
+
+  // ─── 原生字幕該不該藏：單一決策 ────────────────────────────
+  // 藏原生字幕的前提是「我們有東西可以取代它」。ASR 與雙語模式把原生字幕藏起來、改由 overlay
+  // 顯示；翻譯失敗（API Key 失效 / 配額用完 / 離線）或遲遲沒回時 overlay 是空的，原生字幕又
+  // 被藏著——畫面完全沒有字幕，使用者只看到一次幾秒的錯誤提示。
+  // 規則：模式本身要藏（_applyBilingualMode 的 truth table）且目前視窗「不是翻不出來」才藏。
+  // 翻不出來 = 目前播放位置所在的視窗沒有任何譯文，而且
+  //   - 上一次嘗試整個失敗（translateWindowFrom 收尾記在 windowAttempts.failed），或
+  //   - 已送出超過 NATIVE_FALLBACK_STALL_MS 還沒有任何一批回來
+  // 正常流程（視窗已翻完 / 剛送出還在等 / 還沒輪到）維持藏著，啟動瞬間不會先閃一下原文字幕。
+  // 之後該視窗有譯文進來（重試成功、慢的那批終於回來）或播到下一個翻好的視窗，下一次重算就藏回去。
+  // 重算時機：_applyBilingualMode、timeupdate、seeked、每個視窗收尾。不另開 timer——
+  // 暫停中不重算無妨（原生字幕也不會前進）。
+  // 回傳 true / false；null = 無從判斷（廣告播放中），維持現狀
+  const NATIVE_FALLBACK_STALL_MS = 8000;
+  function _windowHasTranslation(windowStartMs, windowEndMs) {
+    const YT = SK.YT;
+    if (YT.isAsr) {
+      return YT.displayCues.some(c => c && c.targetText && c.startMs >= windowStartMs && c.startMs < windowEndMs);
+    }
+    return YT.rawSegments.some(s => s.startMs >= windowStartMs && s.startMs < windowEndMs && !!YT.captionMap.get(s.normText));
+  }
+  function _shouldHideNativeCaptions(bilingual) {
+    const YT = SK.YT;
+    if (!(bilingual || YT.isAsr)) return false;
+    if (_shouldSkipBecauseAlreadyInTarget()) return false;
+    if (_isAdPlaying()) return null;
+    const nowMs = _contentTimeMs();
+    if (nowMs == null) return true;   // 沒有 video（播放器還沒掛）→ 照模式
+    const windowSizeMs = ((YT.config || DEFAULT_YT_CONFIG).windowSizeS || 30) * 1000;
+    const windowStartMs = Math.floor(nowMs / windowSizeMs) * windowSizeMs;
+    if (YT.translatedWindows.has(windowStartMs)) return true;
+    const attempt = YT.windowAttempts.get(windowStartMs);
+    if (!attempt) return true;        // 還沒輪到這個視窗
+    const inFlight = YT.translatingWindows.has(windowStartMs);
+    const stuck = attempt.failed || (inFlight && Date.now() - attempt.startedAt > NATIVE_FALLBACK_STALL_MS);
+    if (!stuck) return true;
+    // overlay 上還有前一個視窗延續過來的句子時不放原文出來，避免兩組字幕疊在一起
+    if (YT.isAsr && _findActiveCue(nowMs)?.targetText) return true;
+    return _windowHasTranslation(windowStartMs, windowStartMs + windowSizeMs);
+  }
+  function _syncNativeCaptionHiding(bilingual = SK.YT.config?.bilingualMode === true) {
+    const root = _getPlayerRoot();
+    if (!root) return;
+    const hide = _shouldHideNativeCaptions(bilingual);
+    if (hide === null) return;
+    // 狀態沒變就不碰 DOM（timeupdate 每秒數次都會來）
+    if (root.classList.contains(_ASR_PLAYER_CLASS) === hide && document.getElementById(_ASR_HIDE_CSS_ID)) return;
+    _setAsrHidingMode(hide);
+  }
+  SK._ytShouldHideNativeCaptions = _shouldHideNativeCaptions;   // regression spec 用
+  SK._ytSyncNativeCaptionHiding = _syncNativeCaptionHiding;
 
   // 讀 YouTube 原生字幕字體大小(已套用使用者字幕設定 + player size 自適應比例)。
   // 多重 fallback:首選 caption-segment、退而 caption-window、再退「上次讀到的有效值」、
@@ -2388,7 +2528,8 @@
     if (!YT.videoEl) return;
     // 廣告播放中：廣告與正片共用同一個 <video>，currentTime 是廣告的時間——照它查 cue 會把正片
     // 開頭的譯文疊在廣告畫面上。廣告期間清空，廣告結束後下一次 timeupdate 自然恢復
-    if (_isAdPlaying()) {
+    const currentMs = _contentTimeMs(YT.videoEl);
+    if (currentMs == null) {
       _setOverlayContent('');
       return;
     }
@@ -2411,7 +2552,6 @@
       // v2.0.85:文字/背景顏色跟隨 YouTube 字幕樣式設定
       _applyNativeCaptionColors(host);
     }
-    const currentMs = YT.videoEl.currentTime * 1000;
     const cue = _findActiveCue(currentMs);
     // v1.8.20: ASR + 純中文模式下,replaceSegmentEl L1909 會 early return 跳過
     // L1934 的 hideCaptionStatus → 「翻譯中…」永遠殘留。改在 overlay 寫入時若有
@@ -2695,16 +2835,22 @@
   // idempotent + 值相同不重設,observer 不會自觸發迴圈。scale=100 停掉 observer 並還原 base。
   let _captionScaleObserver = null;
   let _captionScaleRaf = 0;
+  let _captionScaleRetryTimer = 0;
   function _applyScaleToAllSegments() {
     document.querySelectorAll('.ytp-caption-segment').forEach(_applyScaleToSegment);
   }
   function _startCaptionScaleObserver(retries) {
     if (_captionScaleObserver) { _applyScaleToAllSegments(); return; }
+    // 重試鏈只留一條：再次呼叫（SPA 進 watch 頁 / 改設定）從頭重新倒數，不疊加
+    if (_captionScaleRetryTimer) { clearTimeout(_captionScaleRetryTimer); _captionScaleRetryTimer = 0; }
     const root = document.querySelector('#movie_player');
     if (!root) {
       // 播放器還沒就緒（page load 初期）→ 短重試,避免去觀察整個 body（太重）
       if ((retries == null ? 10 : retries) > 0) {
-        setTimeout(() => _startCaptionScaleObserver((retries == null ? 10 : retries) - 1), 1000);
+        _captionScaleRetryTimer = setTimeout(() => {
+          _captionScaleRetryTimer = 0;
+          _startCaptionScaleObserver((retries == null ? 10 : retries) - 1);
+        }, 1000);
       }
       return;
     }
@@ -2716,6 +2862,7 @@
     _applyScaleToAllSegments();
   }
   function _stopCaptionScaleObserver() {
+    if (_captionScaleRetryTimer) { clearTimeout(_captionScaleRetryTimer); _captionScaleRetryTimer = 0; }
     if (_captionScaleObserver) { _captionScaleObserver.disconnect(); _captionScaleObserver = null; }
     if (_captionScaleRaf) { cancelAnimationFrame(_captionScaleRaf); _captionScaleRaf = 0; }
   }
@@ -2903,7 +3050,8 @@
   // 刻意不併入本 ladder;其 leadMs/wallLead 計算為純函式參數注入,亦不讀 YT state。
   function _calcAdaptiveBatch0(windowStartMs) {
     const YT = SK.YT;
-    const videoNowMs = YT.videoEl ? YT.videoEl.currentTime * 1000 : windowStartMs;
+    // 讀不到可信的播放位置（沒掛 video / 廣告中）→ 同樣當緊急
+    const videoNowMs = _contentTimeMs(YT.videoEl) ?? windowStartMs;
     const leadMs = windowStartMs - videoNowMs;
     const playbackRate = YT.videoEl?.playbackRate || 1;
     const wallLeadMs = leadMs / playbackRate;
@@ -3126,7 +3274,7 @@
 
     // 1. gap-aware + lead-time aware split:把 windowSegs 切成 1-3 個子批。
     //    緊急時(video 已過 windowStart)子批 0 從當前播放位置開始 + skip 已過去 segments
-    const videoNowMs = YT.videoEl ? Math.floor(YT.videoEl.currentTime * 1000) : windowStartMs;
+    const videoNowMs = Math.floor(_contentTimeMs(YT.videoEl) ?? windowStartMs);
     // v1.9.19: 把 playbackRate 傳進去讓 sub0Max boundary 判斷走 wall time
     const playbackRate = YT.videoEl?.playbackRate || 1;
     const subBatches = _splitAsrSubBatches(windowSegs, videoNowMs, windowStartMs, playbackRate);
@@ -3368,16 +3516,15 @@
   // v2.0.72: target=zh-TW 時簡中系(zh-Hans / zh-CN / zh-SG)也 skip——繁中使用者
   // 可直接閱讀簡中字幕,簡轉繁的 API 花費與轉換誤差不值得(產品決策,2026-07-30)。
   // 注意:僅字幕路徑;整頁翻譯的簡中段落仍照翻(content-detect.js isAlreadyInTarget 不動)。
-  const SKIP_LANGS_BY_TARGET = {
-    'zh-TW': new Set(['zh-Hant', 'zh-TW', 'zh-HK', 'zh-MO', 'zh-Hans', 'zh-CN', 'zh-SG']),
-    'zh-CN': new Set(['zh-Hans', 'zh-CN', 'zh-SG']),
-    'en':    new Set(['en', 'en-US', 'en-GB', 'en-CA', 'en-AU', 'en-IE', 'en-NZ']),
-    'ja':    new Set(['ja', 'ja-JP']),
-    'ko':    new Set(['ko', 'ko-KR']),
-    'es':    new Set(['es', 'es-ES', 'es-MX', 'es-AR', 'es-CL', 'es-CO', 'es-419']),
-    'fr':    new Set(['fr', 'fr-FR', 'fr-CA', 'fr-BE', 'fr-CH']),
-    'de':    new Set(['de', 'de-DE', 'de-AT', 'de-CH']),
-  };
+  // 語言碼判斷的資料源在 chooser 區塊的 _ZH_CAPTION_LANGS_BY_TARGET / _isTargetReadableLang
+  // （與 chooser P1 同一份）。SKIP_LANGS_BY_TARGET 只是給外部（content-x.js 以
+  // `SK.ASR.skipLangsByTarget[target].has(lang)` 取用）的同形介面：每個 target 回一個只有
+  // has() 的物件，判斷本體仍是 _isTargetReadableLang，不另存一份清單
+  const SKIP_LANGS_BY_TARGET = new Proxy({}, {
+    get: (_obj, target) => (typeof target === 'string'
+      ? { has: (lang) => _isTargetReadableLang(lang, target) }
+      : undefined),
+  });
   // 模糊 lang(`zh`)的定義上移到 chooser 區塊的 _AMBIGUOUS_LANGS_BY_TARGET
   // (chooser P1.5 與本 skip 判斷共用同一份,單一資料源)
   function _sampleCaptionText() {
@@ -3393,8 +3540,7 @@
   // captionLang 命中 skip 集合；或是模糊的 `zh`，再由字幕內容補判
   function _isCaptionAlreadyInTarget(captionLang, sample, target) {
     if (!captionLang) return false;
-    const skipSet = SKIP_LANGS_BY_TARGET[target];
-    if (skipSet && skipSet.has(captionLang)) return true;
+    if (_isTargetReadableLang(captionLang, target)) return true;
     // 模糊 lang fallback:用內容偵測補判
     const ambig = _AMBIGUOUS_LANGS_BY_TARGET[target];
     if (ambig && ambig.has(captionLang)) {
@@ -3515,6 +3661,11 @@
     // 若使用者從中間開始看，前段從未翻過，向後拖時高水位線誤判「已翻」導致字幕空白。
     if (YT.translatedWindows.has(windowStartMs)) return;  // try-finally 會清理
 
+    // 本視窗的嘗試紀錄（「原生字幕該不該藏」用，見 _shouldHideNativeCaptions）。快照 Map 本身：
+    // 來源切換 / 清快取會換新 Map，舊 run 收尾不得寫進新 Map
+    const _myAttempts = YT.windowAttempts;
+    _myAttempts.set(windowStartMs, { startedAt: Date.now(), failed: false });
+
     // v1.9.22: 翻譯成功判斷 — 記錄起始 captionMap.size + displayCues.length,
     // 翻完比對若都沒長 = 整批 batches 全失敗(SW context invalidated / Gemini reject /
     // rate limit / 15s timeout × maxRetries 全部用光)。失敗時不加 translatedWindows,
@@ -3575,7 +3726,7 @@
       //   LLM(_runAsrWindow)仍照常 fire-and-forget 跑 — LLM 提供更聰明的句子切分,
       //   即使使用者已滑過,停下時也能看到精緻版。(原 v1.9.22 草案曾跳 LLM,但發現
       //   使用者抱怨「分句變糙」,改回保留 LLM)。
-      const _videoNowMs = YT.videoEl ? YT.videoEl.currentTime * 1000 : 0;
+      const _videoNowMs = _contentTimeMs(YT.videoEl) ?? 0;
       const _wallLead = (windowStartMs - _videoNowMs) / (YT.videoEl?.playbackRate || 1);
       const _isUrgent = _wallLead < 10000;
 
@@ -3959,7 +4110,11 @@
       });
     } else if (windowSegs.length === 0 || _okBatchCount > 0 || _windowProducedTranslation) {
       YT.translatedWindows.add(windowStartMs); // Set 精確記錄,供 seek-back 跳過判斷用
+      _myAttempts.delete(windowStartMs);
     } else {
+      // 整個視窗沒有任何譯文進帳：記為失敗，原生字幕暫時放出來（_shouldHideNativeCaptions）
+      const _att = _myAttempts.get(windowStartMs);
+      if (_att) _att.failed = true;
       // v2.0.54:視窗沒產出 → 釋放本視窗取走的片段,retry 時重新收集(含尾端延伸)。
       // 不釋放的話片段永遠掛在 asrSegConsumed,重試視窗收不到片段 → 永久空白。
       if (_myConsumedSet) windowSegs.forEach(s => _myConsumedSet.delete(s.startMs));
@@ -3970,11 +4125,20 @@
       });
     }
 
+    // 視窗內沒有任何字幕片段（間奏 / 只有 [Music] 這類被濾掉的聲音敘述）：不會有譯文出現來
+    // 收掉「翻譯中…」（它只靠「畫面上出現第一句譯文」收），會一直掛到下一句字幕為止，期間
+    // 每 250ms 的定位 timer 也空轉。空視窗收尾時主動清。播放位置還在這個視窗內才清：
+    // 使用者已經跳到別的視窗時，畫面上那個是別的視窗的狀態
+    if (!_genStale && windowSegs.length === 0) {
+      const _nowMs = _contentTimeMs();
+      if (_nowMs == null || (_nowMs >= windowStartMs && _nowMs < windowEndMs)) hideCaptionStatus();
+    }
+
     // v1.2.45: 過期視窗追趕機制——API 完成時若 video 已超過 translatedUpToMs（window end），
     // 代表這個視窗的字幕早就過了，直接把翻譯起點跳到 video 現在所在的視窗邊界，
     // 讓 translating = false 後 timeupdate 立刻觸發翻譯「現在」的內容，而不是繼續翻過期的視窗。
     // 不過期時此區塊完全不執行，對正常流程零影響。
-    const catchUpVideoMs = YT.videoEl ? Math.floor(YT.videoEl.currentTime * 1000) : 0;
+    const catchUpVideoMs = Math.floor(_contentTimeMs(YT.videoEl) ?? 0);   // 廣告中不追趕（廣告時間不是正片位置）
     if (catchUpVideoMs > YT.translatedUpToMs) {
       const catchUpNewStart = Math.floor(catchUpVideoMs / windowSizeMs) * windowSizeMs;
       YT.staleSkipCount++;
@@ -4014,6 +4178,8 @@
       // v1.3.5: 統一清理——無論正常完成、!YT.active 提前 return 或例外，
       // 都確保此視窗從「翻譯中」Set 移除，防止 per-window 防重入鎖死。
       _myTranslatingWindows.delete(windowStartMs);
+      // 視窗有結果了（成功 / 失敗）→ 重算原生字幕藏不藏
+      if (YT.active) _syncNativeCaptionHiding();
     }
   }
 
@@ -4024,16 +4190,24 @@
     // G 路徑:每次 timeupdate 都更新 overlay,根據 currentTime 切換 active cue。
     // 寫在最前面,即使 rawSegments 還沒到也能跑(沒 cue 就 hide overlay)。
     _updateOverlay();
+    // 目前視窗翻不出來時把原生字幕放出來、翻出來了再藏回去（見 _shouldHideNativeCaptions）
+    if (YT.active) _syncNativeCaptionHiding();
     // v1.2.54: 移除 translating guard — translateWindowFrom 內部用 translatingWindows Set 防重入，
     // 讓 timeupdate 可在當前視窗翻譯進行中提前啟動下一個視窗（消除英文字幕間隙）
     if (!YT.active || YT.rawSegments.length === 0) return;
     // CC 關閉時暫停送 API(_observeCcButton 在 CC 重開時會重置 translatedUpToMs + 立刻續翻)
     if (YT.ccPaused) return;
-    // 廣告的 currentTime 與正片時間軸無關，不拿來決定要翻哪個視窗
-    if (_isAdPlaying()) return;
 
     const video = YT.videoEl;
     if (!video) return;
+    // 廣告的 currentTime 與正片時間軸無關，不拿來決定要翻哪個視窗
+    const currentMs = _contentTimeMs(video);
+    if (currentMs == null) return;
+    // 廣告期間被延後的「從目前位置重啟」（字幕資料在廣告中到達 / 廣告中拖進度條等）現在補做
+    if (YT._restartAfterAd) {
+      _restartFromCurrentPosition('ad-ended');
+      return;
+    }
 
     const config = YT.config || DEFAULT_YT_CONFIG;
     // v1.2.44: effectiveLookaheadMs 取設定值與自適應值的較大者。
@@ -4041,8 +4215,6 @@
     // 速度愈快，play-time lookahead 也需要等比例放大，讓 real-time 餘量維持不變。
     const configLookaheadMs = (config.lookaheadS || 10) * 1000 * (video.playbackRate || 1);
     const lookaheadMs = Math.max(configLookaheadMs, YT.adaptiveLookaheadMs || 0);
-
-    const currentMs = video.currentTime * 1000;
 
     // 所有字幕都翻完了
     const maxMs = YT.rawSegments[YT.rawSegments.length - 1].startMs;
@@ -4069,7 +4241,8 @@
     const config = YT.config || DEFAULT_YT_CONFIG;
     const configLookaheadMs = (config.lookaheadS || 10) * 1000 * (video.playbackRate || 1);
     const lookaheadMs = Math.max(configLookaheadMs, YT.adaptiveLookaheadMs || 0);
-    const currentMs   = video.currentTime * 1000;
+    const currentMs   = _contentTimeMs(video);
+    if (currentMs == null) return;  // 廣告中：播放位置不可信
     const maxMs       = YT.rawSegments[YT.rawSegments.length - 1].startMs;
     if (YT.translatedUpToMs > maxMs) return;
 
@@ -4096,23 +4269,10 @@
     const video = YT.videoEl;
     if (!video) return;
 
-    const currentMs    = video.currentTime * 1000;
-    const config       = YT.config || DEFAULT_YT_CONFIG;
-    const windowSizeMs = (config.windowSizeS || 30) * 1000;
-    const newWindowStart = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-
-    // 不論向前或向後，一律重設翻譯起點（向後拖時讓 buffer 顯示回到合理值）
-    YT.translatedUpToMs = newWindowStart;
-    _debugUpdate(`seeked → 重設翻譯起點 ${Math.round(newWindowStart/1000)}s`);
-    // v1.2.57: 若跳到尚未翻譯的視窗，立刻顯示「翻譯中…」提示
-    // （translateWindowFrom 內部有防重入，已翻視窗會直接 return，不需要提示）
-    // v1.8.16: 若當前畫面已有中文字幕,跳過提示避免打擾
-    // v1.8.53: 字幕原文已是繁中(skip translate 路徑)也跳過,避免 status 永遠殘留
-    if (!YT.translatedWindows.has(newWindowStart) && _shouldShowTranslatingStatus()) {
-      showCaptionStatus(SK.t('yt.status.translating'));
-    }
-    // v1.2.54: translateWindowFrom 內部用 translatingWindows Set 防重入，無需外部 guard
-    translateWindowFrom(newWindowStart);
+    // 不論向前或向後，一律重設翻譯起點（向後拖時讓 buffer 顯示回到合理值）；跳到尚未翻譯的
+    // 視窗時顯示「翻譯中…」（v1.2.57 / v1.8.16 / v1.8.53 的條件都收在 _restartFromCurrentPosition）
+    _restartFromCurrentPosition('seeked');
+    _syncNativeCaptionHiding();
   }
 
   // v2.3.0(症狀:影片播完畫面全黑,最後一句字幕持續顯示):
@@ -4211,17 +4371,12 @@
       if (!YT.active || !video) return;
       // ASR overlay 立刻依 currentTime 寫回(不等下一次 timeupdate)
       if (YT.isAsr) _updateOverlay();
-      const config = YT.config || DEFAULT_YT_CONFIG;
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const currentMs = video.currentTime * 1000;
-      const newWindowStart = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      YT.translatedUpToMs = newWindowStart;
+      const _atMs = _contentTimeMs(video);
       SK.sendLog('info', 'youtube', 'cc resumed (api on)', {
-        atMs: Math.round(currentMs),
-        windowStartMs: newWindowStart,
+        atMs: _atMs == null ? null : Math.round(_atMs),
       });
       if (YT.rawSegments.length > 0) {
-        translateWindowFrom(newWindowStart);
+        _restartFromCurrentPosition('cc-resumed');
       }
     });
     YT._ccButtonObserver.observe(btn, {
@@ -4293,7 +4448,7 @@
         YT._firstCacheHitLogged = true;
         SK.sendLog('info', 'youtube', '🎯 first translated subtitle visible', {
           sessionOffsetMs: Date.now() - YT.sessionStartTime,
-          videoNowMs: Math.round((YT.videoEl?.currentTime || 0) * 1000),
+          videoNowMs: Math.round(_contentTimeMs(YT.videoEl) ?? 0),
           captionMapSize: YT.captionMap.size,
           key: key.slice(0, 40),
         });
@@ -4393,15 +4548,8 @@
     // 不該等 onVideoTimeUpdate 250ms tick(且 lookahead 邏輯在 translatedUpToMs=0 時
     // 行為微妙,直接以 currentTime 為起點最直觀)。
     if (YT.active && YT.rawSegments.length > 0 && !YT.ccPaused) {
-      const video = YT.videoEl || document.querySelector('video');
-      const config = YT.config || DEFAULT_YT_CONFIG;
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      YT.translatedUpToMs = windowStartMs;
-      if (_shouldShowTranslatingStatus()) showCaptionStatus(SK.t('yt.status.translating'));
       // 不 await—讓 reset call site 立刻回返;翻譯流程在背景跑
-      translateWindowFrom(windowStartMs);
+      _restartFromCurrentPosition('cache-cleared');
     }
   };
 
@@ -4807,12 +4955,7 @@
     if (YT.rawSegments.length > 0) {
       // 已有快取（interceptor 在 activate 之前就攔截到了）→ 直接開始翻譯
       _debugUpdate(`已有 ${YT.rawSegments.length} 條字幕，開始翻譯`);
-      if (_shouldShowTranslatingStatus()) showCaptionStatus(SK.t('yt.status.translating'));
-      const video = document.querySelector('video');
-      const currentMs = video ? Math.floor(video.currentTime * 1000) : 0;
-      const windowSizeMs = (config.windowSizeS || 30) * 1000;
-      const windowStartMs = Math.floor(currentMs / windowSizeMs) * windowSizeMs;
-      await translateWindowFrom(windowStartMs);
+      await _restartFromCurrentPosition('activated');
       // hideCaptionStatus 由第一條中文字幕出現時觸發（replaceSegmentEl 內呼叫）
     } else {
       // 尚未攔截到字幕：CC 可能還沒開，或播放器尚未發出 XHR
@@ -4929,13 +5072,26 @@
           // 繼續催（rawSegments 一進來自動停；上限 60s，擋無限重試）。
           if (captionsConfirmedByBridge) {
             _scheduleMwebCcRetry();
-            // retry 預算（60s）跑完的最後檢查：仍沒字幕才收尾，不讓「等待字幕資料…」掛死
-            tick5Handle = setTimeout(() => {
-              if (_sessionAlive() && SK.YT.rawSegments.length === 0) {
-                hideCaptionStatus();
-                _maybeShowNoSubtitleToast();
+            // retry 預算（60s）跑完的最後檢查：仍沒字幕才收尾，不讓「等待字幕資料…」掛死。
+            // 廣告期間重試不扣次數，所以「過了 65 秒」不等於「額度用完」：廣告還在播、或
+            // 額度還沒用完就繼續等（每 5 秒回頭看）；額度沒用完但也沒在廣告的等待累計
+            // 超過 FINAL_CHECK_GRACE_MS 一樣收尾（重試鏈意外中斷時不讓狀態掛死）
+            const FINAL_CHECK_POLL_MS = 5000;
+            const FINAL_CHECK_GRACE_MS = 90000;
+            let _nonAdWaitMs = 0;
+            const finalCheck = () => {
+              if (!_sessionAlive() || SK.YT.rawSegments.length > 0) return;
+              const ad = _isAdPlaying();
+              const budgetLeft = (SK.YT._mwebCcRetries || 0) < MWEB_CC_MAX_RETRIES;
+              if (!ad) _nonAdWaitMs += FINAL_CHECK_POLL_MS;
+              if (ad || (budgetLeft && _nonAdWaitMs <= FINAL_CHECK_GRACE_MS)) {
+                tick5Handle = setTimeout(finalCheck, FINAL_CHECK_POLL_MS);
+                return;
               }
-            }, 65000);
+              hideCaptionStatus();
+              _maybeShowNoSubtitleToast();
+            };
+            tick5Handle = setTimeout(finalCheck, 65000);
             return;
           }
           if (SK.YT.captionMap.size > 0) {
@@ -4974,13 +5130,21 @@
     // 全清 + force reload XHR(~10 秒)→ 使用者看到「中文字幕閃一下變回英文一陣子
     // 才回到中文」。同 videoId + 翻譯仍 active 時跳過 reset 即可,真正的影片切換
     // (newVideoId !== YT.videoId)、離開 watch 頁(newVideoId === null)仍走原路徑。
+    // 守門只看「是不是同一支影片」，不看字幕翻譯是否還在跑：已停止的狀態下假性導航一樣不是
+    // 換片。原本多掛一個 active 條件，停止後的假性導航會落到下面的重置 + 自動重啟——
+    //   - 使用者手動關掉這支影片的字幕翻譯，被自動開回來
+    //   - 原音就是目標語而被判定不翻、CC 被關掉的影片（skip-source-is-target），使用者自己
+    //     按回 CC 後又整輪重跑、再被關一次
+    //   - 沒在翻譯時攔到的字幕資料被清掉（播放器不會重發請求）
+    // YT.videoId 在啟動與每次真的換頁時更新，停止時保留——所以停止後仍認得出同一支影片
     const _newVideoId = getVideoIdFromUrl();
-    if (YT.active && _newVideoId && _newVideoId === YT.videoId) {
+    if (_newVideoId && _newVideoId === YT.videoId) {
       // v1.10.46: 假導航的觸發情境（player re-mount / quality 切換）正是 video element
       // 可能被重建的情境——舊 element 上的 timeupdate / seeked 監聽全斷，字幕推進停擺。
       // attachVideoListener 冪等（同 element early return），補一次成本近零。
-      attachVideoListener();
-      SK.sendLog('info', 'youtube', 'SPA nav skipped (same videoId, still active)', { videoId: _newVideoId });
+      // 只在翻譯進行中補掛：停止狀態不該有監聽
+      if (YT.active) attachVideoListener();
+      SK.sendLog('info', 'youtube', 'SPA nav skipped (same videoId)', { videoId: _newVideoId, active: YT.active });
       return;
     }
     const wasActive = YT.active;  // v1.3.1: 記錄是否需要在新影片自動重啟
@@ -5000,6 +5164,10 @@
     // 若導航到非 watch 頁（例如首頁），略過。
     // 延遲 500ms 等 YouTube 播放器初始化並發出新字幕 XHR
     if (!SK.isYouTubePage?.()) return;
+    // 字幕大小 observer 只在模組載入（與改設定）時啟動，找不到播放器重試 10 秒就放棄。
+    // 先開首頁 / 搜尋頁再點進影片時，播放器是這時候才出現的——進 watch 頁再啟動一次
+    // （已在跑就只是重套一次；設定是 100% 時不啟動）
+    if (_ytCaptionScale !== 100) _startCaptionScaleObserver();
     try {
       const saved = await browser.storage.sync.get('ytSubtitle');
       const shouldRestart = wasActive || saved.ytSubtitle?.autoTranslate;
