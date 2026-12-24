@@ -561,6 +561,8 @@ shinkansen/
 - `chrome.storage.sync` 由瀏覽器在同一帳號的同一種瀏覽器之間同步設定（不含 API Key，也不含固定術語表 / 禁用詞清單——兩者存 local，§8.2）。Safari 有這個 API 但不會跨裝置同步，等同存在本機
 - 翻譯快取與術語表快取只存 local，不同步
 - 設定頁提供匯出/匯入 JSON（API Key 與自訂模型的自訂 request headers 不含在匯出範圍，匯入檔若帶了也不採用），匯入時 `sanitizeImport()` 驗證所有欄位；設定子物件（`geminiConfig` / `pricing` / `domainRules` / `glossary` / `ytSubtitle` / `partialMode` / `customProvider` / `translateDoc`）以「現值 ← 匯入值」逐欄合併，匯入檔沒列到的欄位維持原值（陣列與表格型設定如 `translatePresets`、術語表、禁用詞、自訂快速鍵仍整份取代）；匯入檔把自訂模型 `customProvider.baseUrl` 換到不同 origin（scheme + host + port）時，先跳確認框顯示新舊端點網址，取消則整份匯入不寫入，繼續則既有的自訂模型 API Key 與自訂 request headers 會被清除並提示使用者重新輸入（只改 path 視為同一服務、不跳確認、金鑰保留），避免匯入檔把金鑰或網頁內容導到別的主機
+- 設定頁自動儲存只寫入有變動的項目（沒改過的項目不會被寫回，也不會只因為開過設定頁就被寫入預設值）；改完立刻關閉分頁，變更照樣寫入。某一項超過同步空間的單項上限（8,192 bytes，例如翻譯 Prompt 寫得很長）時，其他項目照常儲存，提示條指名是哪個分頁的哪個欄位沒存進去，縮短後自動再存
+- 匯入設定檔寫入中途失敗（例如匯入檔裡某一項超過單項上限）會整份退回匯入前的樣子，包含原本的自訂模型 API Key 與術語表
 - 「回復預設設定」保留 Gemini API Key；自訂模型端點會回到預設主機，原端點若在別的主機，自訂模型 API Key 與自訂 request headers 一併清除並提示（原本就在預設主機則保留）
 
 ---
@@ -674,7 +676,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 `lib/logger.js` 提供結構化 Log，記錄 API 呼叫的時間、模型、參數、耗時、token、錯誤等。
 
-- **記憶體 buffer**：最近 1000 筆環形，SW 重啟即丟失。設定頁「Debug」分頁可瀏覽（分類 / 等級篩選、搜尋、匯出 JSON）
+- **記憶體 buffer**：最近 1000 筆環形，SW 重啟即丟失。設定頁「Debug」分頁可瀏覽（分類 / 等級篩選、搜尋、匯出 JSON）；分頁開著時背景重啟，重啟後的紀錄會接著顯示
 - **持久化 buffer**：最近 100 筆環形存 `chrome.storage.local`，跨 SW 重啟仍在（`youtube` / `api` / `translate` 三類）；另有低頻異常事件 ring 30 筆
 - **「清除」按鈕**：兩層 buffer 都清
 - **DevTools Console**：設定頁可選啟用同步輸出

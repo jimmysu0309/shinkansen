@@ -176,6 +176,7 @@
     'options.action.dirtyBar': '儲存中⋯',
     'options.action.savedBar': '已自動儲存',
     'options.action.saveFailed': '自動儲存失敗：{error}',
+    'options.action.saveTooLarge': '「{fields}」內容太長，超過瀏覽器同步儲存的單項上限（約 8KB），這一項沒有存進去，縮短後會自動再存；其他設定已儲存',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 有新版可下載',
@@ -388,7 +389,7 @@
 
     // ── options 回復預設 ─────────────────────────────────
     'options.reset.heading': '回復預設設定',
-    'options.reset.intro.html': '將所有設定（模型、參數、計價、網域規則、系統提示等）還原為預設值。<strong>API Key 會被保留</strong>，不需要重填。翻譯快取與累計使用統計也不會受影響（請點工具列圖示分別點「清除快取」與「重置統計」處理）',
+    'options.reset.intro.html': '將所有設定（模型、參數、計價、網域規則、系統提示等）還原為預設值。<strong>API Key 會被保留</strong>，不需要重填。翻譯快取與累計使用統計也不會受影響（翻譯快取可在工具列圖示選單清除）',
     'options.reset.button': '回復預設設定',
     'options.reset.confirm': '確定要回復所有預設設定嗎？\n\nAPI Key 會被保留，翻譯快取與累計使用統計不受影響。\n此操作無法復原。',
     'options.reset.done': '✓ 已回復預設設定',
@@ -1318,6 +1319,7 @@
     'options.action.dirtyBar': '保存中⋯',
     'options.action.savedBar': '已自动保存',
     'options.action.saveFailed': '自动保存失败：{error}',
+    'options.action.saveTooLarge': '「{fields}」内容太长，超过浏览器同步存储的单项上限（约 8KB），这一项没有保存，缩短后会自动再保存；其他设置已保存',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 有新版可下载',
@@ -1528,7 +1530,7 @@
 
     // ── options 恢复默认 ─────────────────────────────────
     'options.reset.heading': '恢复默认设置',
-    'options.reset.intro.html': '将所有设置（模型、参数、计价、域名规则、系统提示等）还原为默认值。<strong>API Key 会被保留</strong>，不需要重填。翻译缓存与累计使用统计也不会受影响（请点工具栏图标分别点「清除缓存」与「重置统计」处理）',
+    'options.reset.intro.html': '将所有设置（模型、参数、计价、域名规则、系统提示等）还原为默认值。<strong>API Key 会被保留</strong>，不需要重填。翻译缓存与累计使用统计也不会受影响（翻译缓存可在工具栏图标菜单清除）',
     'options.reset.button': '恢复默认设置',
     'options.reset.confirm': '确定要恢复所有默认设置吗？\n\nAPI Key 会被保留，翻译缓存与累计使用统计不受影响。\n此操作无法恢复。',
     'options.reset.done': '✓ 已恢复默认设置',
@@ -2456,6 +2458,7 @@
     'options.action.dirtyBar': 'Saving…',
     'options.action.savedBar': 'Auto-saved',
     'options.action.saveFailed': 'Auto-save failed: {error}',
+    'options.action.saveTooLarge': '"{fields}" is too long: it exceeds the browser\'s per-item sync storage limit (about 8KB), so this item was not saved. Shorten it and it will be saved automatically; all other settings were saved',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 Update available',
@@ -2666,7 +2669,7 @@
 
     // ── options reset ─────────────────────────────────────
     'options.reset.heading': 'Restore defaults',
-    'options.reset.intro.html': 'Restore all settings (model, parameters, pricing, domain rules, system prompts, etc.) to defaults. <strong>API Key is preserved</strong>, no need to re-enter. Translation cache and usage stats are also unaffected (click the toolbar icon and use "Clear cache" / "Reset stats" separately)',
+    'options.reset.intro.html': 'Restore all settings (model, parameters, pricing, domain rules, system prompts, etc.) to defaults. <strong>API Key is preserved</strong>, no need to re-enter. Translation cache and usage stats are also unaffected (the translation cache can be cleared from the toolbar icon menu)',
     'options.reset.button': 'Restore defaults',
     'options.reset.confirm': 'Restore all default settings?\n\nAPI Key is preserved, translation cache and usage stats unaffected.\nThis operation cannot be undone.',
     'options.reset.done': '✓ Defaults restored',
@@ -3594,6 +3597,7 @@
     'options.action.dirtyBar': '保存中⋯',
     'options.action.savedBar': '自動保存しました',
     'options.action.saveFailed': '自動保存に失敗しました：{error}',
+    'options.action.saveTooLarge': '「{fields}」の内容が長すぎて、ブラウザーの同期ストレージの 1 項目あたりの上限（約 8KB）を超えたため、この項目は保存されていません。短くすると自動的に保存されます。その他の設定は保存済みです',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 新バージョンあり',
@@ -3804,7 +3808,7 @@
 
     // ── options デフォルト復元 ─────────────────────────────
     'options.reset.heading': 'デフォルト設定に戻す',
-    'options.reset.intro.html': 'すべての設定（モデル、パラメータ、料金、ドメインルール、システムプロンプトなど）をデフォルト値に戻します。<strong>API Key は保持される</strong>ため、再入力は不要です。翻訳キャッシュと累計使用統計も影響を受けません（ツールバーアイコンから「キャッシュをクリア」と「統計をリセット」で個別に処理してください）',
+    'options.reset.intro.html': 'すべての設定（モデル、パラメータ、料金、ドメインルール、システムプロンプトなど）をデフォルト値に戻します。<strong>API Key は保持される</strong>ため、再入力は不要です。翻訳キャッシュと累計使用統計も影響を受けません（翻訳キャッシュはツールバーアイコンメニューからクリアできます）',
     'options.reset.button': 'デフォルト設定に戻す',
     'options.reset.confirm': 'すべての設定をデフォルトに戻しますか？\n\nAPI Key は保持され、翻訳キャッシュと累計使用統計は影響を受けません。\nこの操作は取り消せません。',
     'options.reset.done': '✓ デフォルト設定に戻しました',
@@ -4732,6 +4736,7 @@
     'options.action.dirtyBar': '저장 중⋯',
     'options.action.savedBar': '자동 저장됨',
     'options.action.saveFailed': '자동 저장 실패: {error}',
+    'options.action.saveTooLarge': '"{fields}" 내용이 너무 길어 브라우저 동기화 저장소의 항목당 한도(약 8KB)를 초과했으므로 이 항목은 저장되지 않았습니다. 줄이면 자동으로 다시 저장됩니다. 나머지 설정은 저장되었습니다',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 새 버전 있음',
@@ -4942,7 +4947,7 @@
 
     // ── options 기본값 복원 ─────────────────────────────
     'options.reset.heading': '기본 설정 복원',
-    'options.reset.intro.html': '모든 설정(모델, 매개변수, 가격, 도메인 규칙, 시스템 프롬프트 등)을 기본값으로 복원합니다. <strong>API Key는 유지</strong>되어 다시 입력할 필요가 없습니다. 번역 캐시와 누적 사용 통계도 영향을 받지 않습니다 (도구 모음 아이콘에서 "캐시 지우기"와 "통계 초기화"로 별도 처리하세요)',
+    'options.reset.intro.html': '모든 설정(모델, 매개변수, 가격, 도메인 규칙, 시스템 프롬프트 등)을 기본값으로 복원합니다. <strong>API Key는 유지</strong>되어 다시 입력할 필요가 없습니다. 번역 캐시와 누적 사용 통계도 영향을 받지 않습니다 (번역 캐시는 도구 모음 아이콘 메뉴에서 지울 수 있습니다)',
     'options.reset.button': '기본 설정 복원',
     'options.reset.confirm': '모든 설정을 기본값으로 복원하시겠습니까?\n\nAPI Key는 유지되며 번역 캐시와 누적 사용 통계는 영향을 받지 않습니다.\n이 작업은 되돌릴 수 없습니다.',
     'options.reset.done': '✓ 기본 설정 복원됨',
@@ -5869,6 +5874,7 @@
     'options.action.dirtyBar': 'Guardando…',
     'options.action.savedBar': 'Guardado automáticamente',
     'options.action.saveFailed': 'Error al guardar automáticamente: {error}',
+    'options.action.saveTooLarge': '«{fields}» es demasiado largo: supera el límite por elemento del almacenamiento sincronizado del navegador (unos 8 KB), así que este elemento no se ha guardado. Acórtalo y se guardará automáticamente; los demás ajustes sí se han guardado',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 Nueva versión disponible',
@@ -6079,7 +6085,7 @@
 
     // ── options restaurar valores predeterminados ─────────────────────────────
     'options.reset.heading': 'Restaurar valores predeterminados',
-    'options.reset.intro.html': 'Restaura todos los ajustes (modelo, parámetros, precios, reglas de dominio, prompts del sistema, etc.) a sus valores por defecto. <strong>La API Key se conserva</strong>, no es necesario volver a introducirla. La caché de traducción y las estadísticas de uso acumulado tampoco se ven afectadas (haz clic en el icono de la barra y usa "Borrar caché" y "Restablecer estadísticas" por separado)',
+    'options.reset.intro.html': 'Restaura todos los ajustes (modelo, parámetros, precios, reglas de dominio, prompts del sistema, etc.) a sus valores por defecto. <strong>La API Key se conserva</strong>, no es necesario volver a introducirla. La caché de traducción y las estadísticas de uso acumulado tampoco se ven afectadas (la caché de traducción se puede borrar desde el menú del icono de la barra de herramientas)',
     'options.reset.button': 'Restaurar valores predeterminados',
     'options.reset.confirm': '¿Seguro que quieres restaurar todos los ajustes por defecto?\n\nLa API Key se conserva; la caché de traducción y las estadísticas de uso acumulado no se ven afectadas.\nEsta acción no se puede deshacer.',
     'options.reset.done': '✓ Valores predeterminados restaurados',
@@ -7006,6 +7012,7 @@
     'options.action.dirtyBar': 'Enregistrement…',
     'options.action.savedBar': 'Enregistré automatiquement',
     'options.action.saveFailed': 'Échec de l\'enregistrement automatique : {error}',
+    'options.action.saveTooLarge': '« {fields} » est trop long : il dépasse la limite par élément du stockage synchronisé du navigateur (environ 8 Ko), cet élément n\'a donc pas été enregistré. Raccourcissez-le et il sera enregistré automatiquement ; les autres paramètres ont bien été enregistrés',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 Nouvelle version disponible',
@@ -7216,7 +7223,7 @@
 
     // ── options restauration des paramètres par défaut ─────────────────────────────
     'options.reset.heading': 'Restaurer les paramètres par défaut',
-    'options.reset.intro.html': 'Restaure tous les paramètres (modèle, paramètres, tarification, règles de domaine, prompts système, etc.) aux valeurs par défaut. <strong>L\'API Key est conservée</strong>, inutile de la ressaisir. Le cache de traduction et les statistiques cumulées ne sont pas non plus affectés (cliquez sur l\'icône de la barre d\'outils pour utiliser séparément « Effacer le cache » et « Réinitialiser les statistiques »)',
+    'options.reset.intro.html': 'Restaure tous les paramètres (modèle, paramètres, tarification, règles de domaine, prompts système, etc.) aux valeurs par défaut. <strong>L\'API Key est conservée</strong>, inutile de la ressaisir. Le cache de traduction et les statistiques cumulées ne sont pas non plus affectés (le cache de traduction peut être effacé depuis le menu de l\'icône de la barre d\'outils)',
     'options.reset.button': 'Restaurer les paramètres par défaut',
     'options.reset.confirm': 'Voulez-vous vraiment restaurer tous les paramètres par défaut ?\n\nL\'API Key est conservée ; le cache de traduction et les statistiques cumulées ne sont pas affectés.\nCette action est irréversible.',
     'options.reset.done': '✓ Paramètres par défaut restaurés',
@@ -8143,6 +8150,7 @@
     'options.action.dirtyBar': 'Wird gespeichert…',
     'options.action.savedBar': 'Automatisch gespeichert',
     'options.action.saveFailed': 'Automatisches Speichern fehlgeschlagen: {error}',
+    'options.action.saveTooLarge': '„{fields}“ ist zu lang: Das Limit pro Eintrag des synchronisierten Browser-Speichers (ca. 8 KB) wird überschritten, dieser Eintrag wurde daher nicht gespeichert. Kürze ihn, dann wird er automatisch gespeichert; alle anderen Einstellungen wurden gespeichert',
 
     // ── options banner ───────────────────────────────────
     'options.updateBanner.title': '📦 Neue Version verfügbar',
@@ -8353,7 +8361,7 @@
 
     // ── options Standard wiederherstellen ─────────────────────────────
     'options.reset.heading': 'Standardeinstellungen wiederherstellen',
-    'options.reset.intro.html': 'Stellt alle Einstellungen (Modell, Parameter, Preise, Domain-Regeln, System-Prompts usw.) auf Standardwerte zurück. <strong>API Key bleibt erhalten</strong>, muss nicht erneut eingegeben werden. Übersetzungs-Cache und kumulierte Nutzungsstatistik sind ebenfalls nicht betroffen (klicke auf das Symbol in der Symbolleiste, um „Cache leeren" und „Statistik zurücksetzen" separat auszuführen)',
+    'options.reset.intro.html': 'Stellt alle Einstellungen (Modell, Parameter, Preise, Domain-Regeln, System-Prompts usw.) auf Standardwerte zurück. <strong>API Key bleibt erhalten</strong>, muss nicht erneut eingegeben werden. Übersetzungs-Cache und kumulierte Nutzungsstatistik sind ebenfalls nicht betroffen (der Übersetzungs-Cache lässt sich im Symbolleistensymbol-Menü leeren)',
     'options.reset.button': 'Standardeinstellungen wiederherstellen',
     'options.reset.confirm': 'Wirklich alle Standardeinstellungen wiederherstellen?\n\nAPI Key bleibt erhalten; Übersetzungs-Cache und kumulierte Nutzungsstatistik sind nicht betroffen.\nDieser Vorgang kann nicht rückgängig gemacht werden.',
     'options.reset.done': '✓ Standardeinstellungen wiederhergestellt',
