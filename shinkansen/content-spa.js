@@ -346,6 +346,9 @@
     if (typeof window === 'undefined') return;
     _preClickListenerAdded = true;
     window.addEventListener('mousedown', (e) => {
+      // 只有主鍵（左鍵 / 觸控點按）會啟動頁面的點擊行為。右鍵開選單、中鍵開新分頁都不會讓
+      // framework 重新 render 這段內容，還原只會讓譯文閃回原文再重翻一次
+      if (e.button !== 0) return;
       if (!STATE.nodeValueMutateBackup || STATE.nodeValueMutateBackup.size === 0) return;
       const target = e.target;
       if (!target || target.nodeType !== Node.ELEMENT_NODE) return;
@@ -745,34 +748,51 @@
       runContentGuardDual(false);
     }
     runContentGuardNvMutate(false);
-    let restored = 0;
-    // v1.8.14: 優先走 IO subset(viewport 附近的 entry),沒 IO 時 fallback 全表
-    const candidates = guardVisibleSet
-      ? guardVisibleSet
-      : STATE.translatedHTML.keys();
-    for (const el of candidates) {
-      const savedHTML = STATE.translatedHTML.get(el);
-      if (savedHTML == null) continue; // IO subset 可能含已被 restorePage 清掉的元素
-      if (!el.isConnected) continue;
-      // v1.5.5: 編輯模式下使用者正在改譯文，innerHTML 偏離 savedHTML 是預期的，
-      // guard 不能覆蓋——否則每秒一次 sweep 會把使用者剛打的字蓋回去。
-      if (el.getAttribute('contenteditable') === 'true') continue;
-      // IO subset 已過濾 viewport,fallback 路徑才需 rect 防護
-      if (!guardVisibleSet) {
-        const rect = el.getBoundingClientRect();
-        if (rect.bottom < -500 || rect.top > window.innerHeight + 500) continue;
-      }
-      if (!guardNeedsRestore(el, savedHTML)) continue;
-      // 停損：頁面持續對抗時，同一元素 60 秒內最多寫回 8 次（與 nv 軌同一組上限）
-      if (!guardTryIntervene(htmlGuardInterveneCount, el)) continue;
-      // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自己用
-      // el.innerHTML 讀出來再存的譯後 DOM 字串),沒有 user input 流入。see BUILD-FIREFOX.md §innerHTML
-      el.innerHTML = savedHTML;
-      restored++;
-    }
+    const restored = runContentGuardHtml(false);
     if (restored > 0) {
       SK.sendLog('info', 'guard', `Content guard restored ${restored} overwritten nodes`);
     }
+  }
+
+  // Guard「把已存譯文寫回被蓋掉的元素」的單一實作。每秒 sweep（runContentGuardHtml）與
+  // mutation 驅動的即時寫回（restoreOnInnerMutation）都走這裡，跳過條件不會各自 drift：
+  //   - 已不在 STATE.translatedHTML（restorePage 清掉了）/ 已 detach → 不處理
+  //   - 編輯模式（contenteditable）：使用者正在改譯文，innerHTML 偏離 savedHTML 是預期的，
+  //     寫回會把使用者剛打的字蓋掉
+  //   - guardNeedsRestore 判定只是媒體變動 → 收成新 baseline，不寫 DOM
+  //   - capped：頁面持續對抗時，同一元素 60 秒內最多寫回 8 次（與 nv 軌同一組上限）。
+  //     每秒 sweep 用；mutation 驅動那條由呼叫端自己的 200ms cooldown 限頻
+  // 回傳是否真的寫回
+  function guardRestoreOne(el, { capped }) {
+    const savedHTML = STATE.translatedHTML.get(el);
+    if (savedHTML == null) return false;
+    if (!el.isConnected) return false;
+    if (el.getAttribute('contenteditable') === 'true') return false;
+    if (!guardNeedsRestore(el, savedHTML)) return false;
+    if (capped && !guardTryIntervene(htmlGuardInterveneCount, el)) return false;
+    // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自己用
+    // el.innerHTML 讀出來再存的譯後 DOM 字串),沒有 user input 流入。see BUILD-FIREFOX.md §innerHTML
+    el.innerHTML = savedHTML;
+    return true;
+  }
+
+  // innerHTML 軌的 sweep 本體。ignoreViewport=true 只給測試入口（SK.testRunContentGuard）用：
+  // 掃整張表、不看元素是否在 viewport 附近；其餘（跳過條件、停損）與正式 sweep 完全同一段
+  function runContentGuardHtml(ignoreViewport) {
+    let restored = 0;
+    // v1.8.14: 優先走 IO subset(viewport 附近的 entry),沒 IO 時 fallback 全表
+    const useVisibleSet = !ignoreViewport && !!guardVisibleSet;
+    const candidates = useVisibleSet ? guardVisibleSet : STATE.translatedHTML.keys();
+    for (const el of candidates) {
+      // IO subset 已過濾 viewport,fallback 路徑才需 rect 防護
+      if (!ignoreViewport && !useVisibleSet) {
+        if (!STATE.translatedHTML.has(el) || !el.isConnected) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom < -500 || rect.top > window.innerHeight + 500) continue;
+      }
+      if (guardRestoreOne(el, { capped: true })) restored++;
+    }
+    return restored;
   }
 
   // v1.10.49: nv-mutate 元素巡檢 — detectAndUnmarkExpandedNodeValueMutate Path E
@@ -1033,15 +1053,8 @@
     if (STATE.translatedMode === 'dual' || (STATE.translationCache && STATE.translationCache.size > 0)) {
       restored += runContentGuardDual(true);
     }
-    for (const [el, savedHTML] of STATE.translatedHTML) {
-      if (!el.isConnected) continue;
-      // v1.5.5: 與 runContentGuard 對齊——編輯模式 contenteditable 元素不修復
-      if (el.getAttribute('contenteditable') === 'true') continue;
-      if (!guardNeedsRestore(el, savedHTML)) continue;
-      // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自存),無 user input。
-      el.innerHTML = savedHTML;
-      restored++;
-    }
+    // 與正式 sweep 同一段（跳過條件、停損都一樣），只差不看 viewport
+    restored += runContentGuardHtml(true);
     return restored;
   };
 
@@ -1072,6 +1085,50 @@
   //      (容器內既有已譯內容不在 root 子樹 → 零重翻 / 零 echo 風險)
   const _scopedRescanRoots = new Set();
   const SCOPED_RESCAN_MAX_ROOTS = 300; // 防暴長;超限的晚載內容等下輪 mutation 再收
+
+  // mutation 驅動的譯文守護延到下一幀執行（理由見 onSpaObserverMutations 內註解）。
+  // 整個 content script 同時只排一個 rAF，各批 mutation 累積進同一個佇列、該幀一次處理。
+  // 原本每批 mutation 各排一個 rAF、各自閉包住那一批 records：分頁在背景時 rAF 不會執行，
+  // 頁面持續有 DOM 變動（聊天室、即時看板、輪播）就一路累積閉包與已移除的節點，回前景的
+  // 第一幀再全部跑一遍。佇列有上限：超過就丟最舊的——丟掉的那些只是少了「即時」寫回，
+  // 每秒一次的 sweep 回前景後照樣會修（sweep 在背景分頁本來就不跑，見 runContentGuard）
+  const DEFERRED_RESTORE_MAX_RECORDS = 2000;
+  let _deferredRestoreQueue = [];
+  let _deferredRestoreScheduled = false;
+  function flushDeferredRestore() {
+    _deferredRestoreScheduled = false;
+    const mutations = _deferredRestoreQueue;
+    _deferredRestoreQueue = [];
+    if (mutations.length === 0) return;
+    if (contentGuardExternallyPaused || !STATE.translated) return; // 排隊期間頁面已交回原文 / 讓位
+    const sinceInteraction = Date.now() - (SK._lastInteractionT || 0);
+    if (sinceInteraction < SK.USER_INTERACTION_BLACKOUT_MS) {
+      // Blackout 內:不 sync restore。Framework re-render 自己處理 DOM,
+      // 之後 armSpaObserverRescan 走 idle gate 安全 inject 新譯文。
+      return;
+    }
+    restoreOnInnerMutation(mutations);
+    // detect-replacement:框架把整個被翻譯的 element detach 換上一個渲染原文的新 element。
+    // Content Guard 對這 case 失效——舊 el !isConnected 直接 continue,新 el 不在
+    // STATE.translatedHTML 也認不出。跨 mutation 累積 removed + added 對比文字(真實
+    // framework 常用 mutation A: remove only / mutation B: add only 的拆分模式),
+    // 找到配對就把譯文 reapply 到新 element 並把 STATE 的 key 從舊 el 轉到新 el。
+    reapplyOnDetachReattach(mutations);
+  }
+  function queueDeferredRestore(mutations) {
+    for (const m of mutations) _deferredRestoreQueue.push(m);
+    const overflow = _deferredRestoreQueue.length - DEFERRED_RESTORE_MAX_RECORDS;
+    if (overflow > 0) _deferredRestoreQueue.splice(0, overflow);
+    if (_deferredRestoreScheduled) return;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      _deferredRestoreScheduled = true;
+      window.requestAnimationFrame(flushDeferredRestore);
+    } else {
+      flushDeferredRestore();
+    }
+  }
+  // 測試 seam：佇列長度與是否已排程（唯讀）
+  SK._deferredRestoreDebug = () => ({ queued: _deferredRestoreQueue.length, scheduled: _deferredRestoreScheduled });
   function onSpaObserverMutations(mutations) {
     _dbgMutationBatchesSeen++;
     // v1.10.65: JRead 閱讀模式期間讓位（同 runContentGuard）——不 stopSpaObserver、
@@ -1094,27 +1151,7 @@
     // 展開的真實 case)。RAF 在下次 paint 之前 fire,React commit 必已完。Blackout
     // window 內(click 後 2s)完全跳過 sync restore,讓 framework 自己處理新內容,
     // Shinkansen 等 armSpaObserverRescan debounce 1s + idle gate 完整 inject path。
-    const win = typeof window !== 'undefined' ? window : null;
-    const deferredRestore = () => {
-      const sinceInteraction = Date.now() - (SK._lastInteractionT || 0);
-      if (sinceInteraction < SK.USER_INTERACTION_BLACKOUT_MS) {
-        // Blackout 內:不 sync restore。Framework re-render 自己處理 DOM,
-        // 之後 armSpaObserverRescan 走 idle gate 安全 inject 新譯文。
-        return;
-      }
-      restoreOnInnerMutation(mutations);
-      // detect-replacement:框架把整個被翻譯的 element detach 換上一個渲染原文的新 element。
-      // Content Guard 對這 case 失效——舊 el !isConnected 直接 continue,新 el 不在
-      // STATE.translatedHTML 也認不出。跨 mutation 累積 removed + added 對比文字(真實
-      // framework 常用 mutation A: remove only / mutation B: add only 的拆分模式),
-      // 找到配對就把譯文 reapply 到新 element 並把 STATE 的 key 從舊 el 轉到新 el。
-      reapplyOnDetachReattach(mutations);
-    };
-    if (win && typeof win.requestAnimationFrame === 'function') {
-      win.requestAnimationFrame(deferredRestore);
-    } else {
-      deferredRestore();
-    }
+    queueDeferredRestore(mutations);
 
     // v1.9.27: detect 「使用者點按鈕後 framework in-place 改 dual-source element 內容
     // 做展開」(典型:X 推文點顯示更多)。沿 mutation target 往上找 translationCache key
@@ -1574,16 +1611,10 @@
     for (const target of targets) {
       const lastTs = _justRestoredAt.get(target);
       if (lastTs != null && now - lastTs < RESTORE_COOLDOWN_MS) continue;
-      const savedHTML = STATE.translatedHTML.get(target);
-      if (savedHTML == null) continue;
-      if (!target.isConnected) continue;
-      // v1.5.5 對齊 runContentGuard / testRunContentGuard：編輯模式元素不回寫——
-      // interaction blackout 只蓋得住「使用者打字引發」的 mutation，第三方 framework
-      // 背景 mutation 進到這裡會把使用者編輯內容整段蓋掉
-      if (target.getAttribute('contenteditable') === 'true') continue;
-      if (!guardNeedsRestore(target, savedHTML)) continue;
-      // AMO source review: savedHTML 來自 STATE.translatedHTML(本 extension 自存),無 user input。
-      target.innerHTML = savedHTML;
+      // 跳過條件（含編輯模式不回寫——interaction blackout 只蓋得住「使用者打字引發」的
+      // mutation，第三方 framework 背景 mutation 進到這裡會把使用者編輯內容整段蓋掉）
+      // 與每秒 sweep 共用 guardRestoreOne；這條的限頻是上面的 200ms cooldown
+      if (!guardRestoreOne(target, { capped: false })) continue;
       _justRestoredAt.set(target, now);
       restored++;
     }
@@ -1887,7 +1918,10 @@
   }
 
   // ─── 頁面離開時取消進行中的翻譯 ──────────────────────
-  window.addEventListener('beforeunload', () => {
+  // 掛 pagehide 而不是 beforeunload：beforeunload 只代表「頁面可能要離開」，點下載連結、
+  // 「要離開這個網站嗎？」選留下時都會觸發但頁面沒走——在那裡取消會把已注入的譯文整頁還原、
+  // 跳「已取消」，已送出的批次照樣計費。pagehide 是頁面真的被換掉（或進上一頁快取）才觸發
+  window.addEventListener('pagehide', () => {
     if (STATE.translating && STATE.abortController) {
       STATE.abortController.abort();
     }

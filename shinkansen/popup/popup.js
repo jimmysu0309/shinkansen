@@ -726,11 +726,16 @@ $('send-to-instapaper-btn').addEventListener('click', async () => {
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'sync' || !changes.ytSubtitle) return;
   const newVal = changes.ytSubtitle.newValue || {};
-  // 同一個 ytSubtitle.autoTranslate 設定同步兩個 popup toggle（YouTube + Drive 共用）
+  // 同一個 ytSubtitle.autoTranslate 設定同步三個 popup toggle（YouTube / Drive / X 共用）。
+  // 只在全域開關本身新舊值不同時才動：三個 toggle 顯示的是「本分頁狀態」，而 ytSubtitle 是
+  // 整包寫入——在選單內調字幕大小也會觸發這裡，無條件套用會把剛切的本分頁開關畫回全域值
   const enabled = newVal.autoTranslate !== false;
-  $('yt-subtitle-toggle').checked = enabled;
-  $('drive-subtitle-toggle').checked = enabled;
-  $('x-subtitle-toggle').checked = enabled;
+  const wasEnabled = (changes.ytSubtitle.oldValue || {}).autoTranslate !== false;
+  if (enabled !== wasEnabled) {
+    $('yt-subtitle-toggle').checked = enabled;
+    $('drive-subtitle-toggle').checked = enabled;
+    $('x-subtitle-toggle').checked = enabled;
+  }
   // 字幕大小 scale 同步
   if (newVal.captionScale != null) $('yt-caption-size').value = String(newVal.captionScale);
 });

@@ -653,8 +653,11 @@
     if (changes.targetLanguage) _targetLanguage = SK.resolveTargetLanguage(changes.targetLanguage.newValue);
     if (changes.ytSubtitle) {
       const newVal = changes.ytSubtitle.newValue || {};
+      // 只在全域開關本身新舊值不同時才套到本分頁：ytSubtitle 是整包寫入，調字幕大小、換引擎
+      // 等其他欄位也會觸發這裡，照 newValue 無條件套用會把使用者用選單切的「本分頁開關」蓋回全域值
+      const globalChanged = (newVal.autoTranslate !== false) !== ((changes.ytSubtitle.oldValue || {}).autoTranslate !== false);
       const nextEnabled = !_stoodDown && newVal.autoTranslate !== false;
-      if (nextEnabled !== _autoTranslateEnabled) {
+      if (globalChanged && nextEnabled !== _autoTranslateEnabled) {
         _autoTranslateEnabled = nextEnabled;
         SK.sendLog('info', 'drive', 'autoTranslate setting changed', { enabled: nextEnabled });
       }

@@ -690,7 +690,11 @@
     let rerender = false;
     if (changes.ytSubtitle) {
       const v = changes.ytSubtitle.newValue || {};
-      if (_setAutoTranslate(v.autoTranslate !== false)) rerender = true;
+      // 只在全域開關本身新舊值不同時才套到本分頁：ytSubtitle 是整包寫入，調字幕大小、換引擎
+      // 等其他欄位也會觸發這裡，照 newValue 無條件套用會把使用者用選單切的「本分頁開關」蓋回全域值
+      const nextAuto = v.autoTranslate !== false;
+      const prevAuto = (changes.ytSubtitle.oldValue || {}).autoTranslate !== false;
+      if (nextAuto !== prevAuto && _setAutoTranslate(nextAuto)) rerender = true;
       SK._xSetEngine(v.engine);
       XV.model = v.model || '';
       _resetFailedBatches();
