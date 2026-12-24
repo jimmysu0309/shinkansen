@@ -37,7 +37,7 @@ function _sk_shouldDisableInFrame(isFrame, width, height, visible) {
 //
 // 為什麼不放在載入期的 iframe gate:content script 注入時播放器 JS 還沒建出 <video>,
 // 那時判不出來。改在翻譯入口(translatePage / translatePageGoogle)判,DOM 已完整。
-const _SK_EMBED_PLAYER_TEXT_LIMIT = 200;
+var _SK_EMBED_PLAYER_TEXT_LIMIT = 200; // var：延後啟用會在同一個 world 重跑本檔，const 重複宣告會 throw
 function _sk_isEmbeddedPlayerFrame(doc, win) {
   try {
     if (!win || win === win.top) return false;   // 主 frame 永遠不套用
@@ -46,6 +46,20 @@ function _sk_isEmbeddedPlayerFrame(doc, win) {
     return text.length < _SK_EMBED_PLAYER_TEXT_LIMIT;
   } catch (_e) {
     return false;   // 判斷失敗一律放行,不因守門邏輯本身讓翻譯功能消失
+  }
+}
+
+// ─── 文字編輯器 frame 不翻（pure function 設計，給 spec unit-test 用）───
+// 網頁後台的所見即所得編輯器常把編輯區做成 about:blank / srcdoc iframe，整份 body 可編輯。
+// 翻下去等於改掉使用者正在寫的草稿，存檔就送出去了。判準是 frame 整份文件處於可編輯狀態
+//（designMode，或 html / body 可編輯）；頁面裡局部的 contenteditable 由段落偵測另外排除。
+function _sk_isEditorFrame(doc, win) {
+  try {
+    if (!win || win === win.top || !doc) return false;   // 主 frame 不套用
+    if (String(doc.designMode).toLowerCase() === 'on') return true;
+    return !!(doc.body?.isContentEditable || doc.documentElement?.isContentEditable);
+  } catch (_e) {
+    return false;
   }
 }
 
@@ -82,7 +96,30 @@ function _sk_isNonHtmlDocument(doc) {
   }
 }
 
-if (window.__shinkansen_loaded) {
+// ─── 被尺寸 gate 擋下的 frame：之後長大就補啟用 ───
+// gate 只在注入當下量一次，但 frame 當下的尺寸不一定是最終尺寸：跨來源 iframe 在獨立 process，
+// 父頁的版面尺寸晚一點才送到，剛載入時 innerWidth / innerHeight 可能是 0×0；分頁籤、彈窗、
+// 閱讀器這類 iframe 則是先隱藏、點開才有尺寸。只判一次會讓它們永久不翻。
+// 做法：不合格的 frame 只留 resize listener 與幾次短暫複查，合格時請 background 對本 frame
+// 重新注入整組 content script（模組不預先載入，廣告小 frame 維持零負擔）。
+// 複查計時器補 resize 收不到的情況：<html> 先 visibility:hidden 再顯示、document.open() 清掉 listener。
+function _sk_watchFrameUntilEligible() {
+  let requested = false;
+  const check = () => {
+    if (requested || _sk_isCurrentFrameDisabled()) return;
+    requested = true;
+    window.removeEventListener('resize', check);
+    window.__shinkansen_late_enable = true;
+    try {
+      const p = browser.runtime.sendMessage({ type: 'ENABLE_FRAME' });
+      p?.catch?.(() => {});
+    } catch (_e) { /* extension 已 reload，這個 frame 維持停用 */ }
+  };
+  window.addEventListener('resize', check);
+  for (const ms of [100, 500, 1500, 4000]) setTimeout(check, ms);
+}
+
+if (window.__shinkansen_loaded && !(window.__shinkansen_late_enable && window.__SK?.disabled)) {
   // 防止重複載入（SPA 框架可能重新注入 content script）
 } else if (_sk_isCurrentFrameDisabled() || _sk_isNonHtmlDocument(document)) {
   // 在不合格 iframe 內（廣告/分析/cookie consent 等）或非 HTML 文件（RSS/XML feed 等），
@@ -93,6 +130,7 @@ if (window.__shinkansen_loaded) {
     shouldDisableInFrame: _sk_shouldDisableInFrame,
     isEmbeddedPlayerFrame: _sk_isEmbeddedPlayerFrame,
   };
+  if (!window.__shinkansen_late_enable && !_sk_isNonHtmlDocument(document)) _sk_watchFrameUntilEligible();
 } else {
   window.__shinkansen_loaded = true;
 
@@ -102,6 +140,13 @@ if (window.__shinkansen_loaded) {
   SK.disabled = false;
   SK.shouldDisableInFrame = _sk_shouldDisableInFrame;
   SK.isEmbeddedPlayerFrame = _sk_isEmbeddedPlayerFrame;
+  SK.isEditorFrame = _sk_isEditorFrame;
+  // srcdoc / about:blank / blob: frame 的 location.hostname 是空字串，網域規則改看繼承來的 origin
+  //（opaque origin 是字串 'null'，解析失敗回空字串＝不命中任何規則）
+  SK.getFrameHostname = function getFrameHostname(win = window) {
+    if (win.location.hostname) return win.location.hostname;
+    try { return new URL(win.origin).hostname; } catch (_e) { return ''; }
+  };
   SK.EMBED_PLAYER_TEXT_LIMIT = _SK_EMBED_PLAYER_TEXT_LIMIT;
 
   // ─── 共用狀態 ──────────────────────────────────────────

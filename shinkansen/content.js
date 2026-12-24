@@ -1335,6 +1335,11 @@
       SK.sendLog('info', 'translate', 'embedded player frame, skip translate', { url: location.href });
       return;
     }
+    // 整份可編輯的 iframe（文字編輯器）不翻，避免改掉使用者的草稿。判準見 content-ns.js isEditorFrame
+    if (SK.isEditorFrame?.(document, window)) {
+      SK.sendLog('info', 'translate', 'editor frame, skip translate', { url: location.href });
+      return;
+    }
     // 同頁單一 instance 選舉（content-ns.js）：另一份 Shinkansen 排名較高時靜默讓位
     if (SK.isInstanceLeader && !SK.isInstanceLeader()) {
       SK.sendLog('info', 'translate', 'skip translate (another instance leads)', { url: location.href });
@@ -2566,6 +2571,11 @@
     // v2.0.79: 嵌入式播放器 frame 靜默結束（同 translatePage,見 issue #58）
     if (SK.isEmbeddedPlayerFrame?.(document, window)) {
       SK.sendLog('info', 'translate', 'embedded player frame, skip translate (google)', { url: location.href });
+      return;
+    }
+    // 整份可編輯的 iframe（文字編輯器）不翻，避免改掉使用者的草稿。判準見 content-ns.js isEditorFrame
+    if (SK.isEditorFrame?.(document, window)) {
+      SK.sendLog('info', 'translate', 'editor frame, skip translate (google)', { url: location.href });
       return;
     }
     if (SK.isInstanceLeader && !SK.isInstanceLeader()) {
@@ -3824,7 +3834,9 @@
       try {
         navType = performance.getEntriesByType('navigation')?.[0]?.type || null;
       } catch { /* 舊環境不支援，視為 navigate */ }
-      if (navType === 'reload') {
+      // 延後啟用的 frame（content-ns.js _sk_watchFrameUntilEligible）不清：它可能在使用者翻譯後
+      // 才被點開，此時 sticky 是這次翻譯留下的，清掉會讓這個 frame 不翻、之後的連結也不延續
+      if (navType === 'reload' && !window.__shinkansen_late_enable) {
         await SK.safeSendMessage({ type: 'STICKY_CLEAR' }).catch(() => {});
         SK.sendLog('info', 'system', 'page reload, sticky cleared', { navType, url: location.href });
       } else {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "2.8.8",
+  "version": "2.8.9",
   "description": "__MSG_extDescription__",
   "default_locale": "zh_TW",
   "browser_specific_settings": {
@@ -18,7 +18,8 @@
   "permissions": [
     "storage",
     "alarms",
-    "webNavigation"
+    "webNavigation",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>",
@@ -95,7 +96,8 @@
         "content.css"
       ],
       "run_at": "document_idle",
-      "all_frames": true
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ],
   "action": {

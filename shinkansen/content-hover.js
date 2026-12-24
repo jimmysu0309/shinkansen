@@ -189,6 +189,7 @@
   }
 
   function findUnitAt(x, y) {
+    if (SK.isEditorFrame?.(document, window)) return null; // 編輯器 iframe：譯文會混進使用者的草稿
     const target = deepElementFromPoint(x, y);
     if (!target || target === document.documentElement || target === document.body) return null;
     // 自家 UI（toast / 懸浮按鈕）與已翻譯內容一律跳過

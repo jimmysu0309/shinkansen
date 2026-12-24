@@ -1194,6 +1194,22 @@ const messageHandlers = {
       browser.tabs.sendMessage(tabId, { type: 'TRANSLATE_PRESET', payload: { slot: 1 } }).catch(() => {});
     },
   },
+  // 載入時尺寸不足被擋下的 iframe 長大了（content-ns.js _sk_watchFrameUntilEligible）→ 對該 frame
+  // 補注入整組 content script。檔案清單讀 manifest，與正常注入同一份；CSS 在載入時就已套用
+  ENABLE_FRAME: {
+    async: true,
+    handler: async (_, sender) => {
+      const tabId = sender?.tab?.id;
+      if (tabId == null || !sender.frameId) return { ok: false };
+      const group = browser.runtime.getManifest().content_scripts
+        .find((g) => g.js?.includes('content-ns.js'));
+      await browser.scripting.executeScript({
+        target: { tabId, frameIds: [sender.frameId] },
+        files: group.js,
+      });
+      return { ok: true };
+    },
+  },
   // v1.4.11 跨 tab sticky 翻譯（v1.4.12 起 value = preset slot number）
   STICKY_QUERY: {
     async: true,

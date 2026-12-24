@@ -119,7 +119,7 @@
       if (!domainRules?.whitelist?.length) return false;
       // 比對規則(含使用者貼整段網址時的正規化)統一走 lib/domain-utils.js 單一來源,
       // 讓 `https://stratechery.com/`、`stratechery.com/`、`stratechery.com` 三者等價。
-      return window.__SKDomain.matchDomain(location.hostname, domainRules.whitelist);
+      return window.__SKDomain.matchDomain(SK.getFrameHostname(), domainRules.whitelist);
     } catch (err) {
       SK.sendLog('warn', 'system', 'isDomainWhitelisted: failed to read storage', { error: err.message });
       return false;

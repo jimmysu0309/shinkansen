@@ -789,15 +789,22 @@
   // 時字幕約每 POPUP_WAIT_MAX_MS + 一次重試重載一次。刻意如此：改成「超時後不再讓位」會讓
   // 每次 POPUP_POLL_MS 重試都重載，比每分鐘一次更糟（2026-10-07 code review §4.6 評估後維持）。
   // stop / 新影片 reset 清 timer。
+  // 播放器外的浮層（2026-12-24 商店評論回報）：影片下方「儲存」「⋯」等選單是頁面層的
+  // tp-yt-iron-dropdown，不在 #movie_player 內；點 CC 對它們而言是「點了選單外」，一樣會被收掉
+  // （真實頁面實測 +64ms）。關閉時元件自帶 display:none + aria-hidden，判準與 .ytp-popup 相同。
+  // 「分享」這類 tp-yt-paper-dialog 對話框實測不會被 CC 點擊關掉，刻意不列入——列了只會讓字幕白等。
   const POPUP_POLL_MS = 500;
   const POPUP_WAIT_MAX_MS = 60000;
 
-  function _isPlayerPopupOpen() {
+  function _isPopupOpen() {
     const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
-    if (!player) return false;
-    for (const el of player.querySelectorAll('.ytp-popup')) {
+    const popups = [
+      ...(player ? player.querySelectorAll('.ytp-popup') : []),
+      ...document.querySelectorAll('tp-yt-iron-dropdown'),
+    ];
+    for (const el of popups) {
       if (el.getAttribute('aria-hidden') === 'true') continue; // 收合動畫中 = 已關
-      if (getComputedStyle(el).display === 'none') continue;
+      if (!el.getClientRects().length) continue; // 自己或祖先 display:none（SPA 藏起來的舊頁面）= 沒顯示
       return true;
     }
     return false;
@@ -807,10 +814,10 @@
   function _deferReloadWhilePopupOpen() {
     const YT = SK.YT;
     if (YT._popupDeferTimer) return true; // 已在等 popup 收起，不重複排
-    if (!_isPlayerPopupOpen()) { YT._popupDeferSince = 0; return false; }
+    if (!_isPopupOpen()) { YT._popupDeferSince = 0; return false; }
     if (!YT._popupDeferSince) {
       YT._popupDeferSince = Date.now();
-      SK.sendLog('info', 'youtube', 'forceSubtitleReload deferred: player popup open');
+      SK.sendLog('info', 'youtube', 'forceSubtitleReload deferred: popup open');
     } else if (Date.now() - YT._popupDeferSince > POPUP_WAIT_MAX_MS) {
       SK.sendLog('info', 'youtube', 'forceSubtitleReload: popup open too long, proceeding anyway');
       YT._popupDeferSince = 0;
@@ -835,6 +842,14 @@
 
   // 關掉 CC（若開著）。桌面點 .ytp-subtitles-button；mweb 沒按鈕走 bridge 'disable'
   async function _turnOffCcIfOn() {
+    // 與 forceSubtitleReload 同一個守門：選單開著先等。等待期間換片或字幕翻譯又啟動 → 放棄，
+    // 不可拿上一支影片的判定去關新影片的 CC
+    const videoId = getVideoIdFromUrl();
+    const since = Date.now();
+    while (_isPopupOpen() && Date.now() - since <= POPUP_WAIT_MAX_MS) {
+      await new Promise(r => setTimeout(r, POPUP_POLL_MS));
+      if (SK.YT.active || getVideoIdFromUrl() !== videoId) return;
+    }
     const btn = document.querySelector('.ytp-subtitles-button');
     if (btn) {
       if (btn.getAttribute('aria-pressed') === 'true') {
@@ -848,7 +863,7 @@
   }
 
   async function forceSubtitleReload() {
-    if (_deferReloadWhilePopupOpen()) return; // issue #68：播放器選單開著就先不動 CC
+    if (_deferReloadWhilePopupOpen()) return; // issue #68：播放器 / 頁面選單開著就先不動 CC
     const btn = document.querySelector('.ytp-subtitles-button');
     if (!btn) {
       // 結構特徵 fallback:CC 按鈕不存在(mweb 播放器 UI 沒有此按鈕)→ player API 路徑。
