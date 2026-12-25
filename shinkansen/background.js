@@ -2927,6 +2927,24 @@ async function runV270PageSubtitleCacheClear(triggerLabel) {
 browser.runtime.onStartup?.addListener(() => { runV270PageSubtitleCacheClear('onStartup'); });
 runV270PageSubtitleCacheClear('sw-init');
 
+// v2.8.11 一次性 migration：清掉 Google 翻譯的翻譯快取。
+// v2.8.10 之前，Google 翻譯一批裡有部分段落失敗時，那幾段會以原文當譯文寫進快取，之後
+// 同一段每次都 cache hit 吐原文。v2.8.10 已不再寫入，但既有的壞 entry 修法本身清不掉。
+// 範圍只限 Google 翻譯（tc_*_gt…，重翻不花使用者費用）；AI 翻譯、文件翻譯、術語表都不動。
+const V2811_GOOGLE_MT_CACHE_FLAG = '__shinkansen_v2811_google_mt_cache_cleared';
+async function runV2811GoogleMtCacheClear(triggerLabel) {
+  try {
+    const r = await cache.migrateClearGoogleMtCacheOnce(V2811_GOOGLE_MT_CACHE_FLAG);
+    if (r.ranMigration) {
+      debugLog('info', 'cache', `v2.8.11 Google MT cache cleared (${triggerLabel})`, { cleared: r.cleared });
+    }
+  } catch (err) {
+    debugLog('warn', 'cache', 'v2.8.11 Google MT cache clear failed', { error: err && err.message, trigger: triggerLabel });
+  }
+}
+browser.runtime.onStartup?.addListener(() => { runV2811GoogleMtCacheClear('onStartup'); });
+runV2811GoogleMtCacheClear('sw-init');
+
 // 累計用量 path 合一（IndexedDB 為單一資料源）後，storage.local['usageStats'] 殘餘清掉
 browser.storage.local.remove('usageStats').catch(() => {});
 
@@ -2944,6 +2962,7 @@ browser.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
   await runV2075PromptCacheClear('onInstalled');
   await runV269DocCacheClear('onInstalled');
   await runV270PageSubtitleCacheClear('onInstalled');
+  await runV2811GoogleMtCacheClear('onInstalled');
 
   // v1.6.5: CWS 自動更新到 major / minor 新版時，寫 welcomeNotice 讓使用者下次
   // 開 popup 或翻譯成功 toast 時看到「🎉 已升級至 vX.Y」+ 重大更新清單。

@@ -15,7 +15,7 @@
 // 換綠條「已自動儲存」3 秒後消失。
 
 import { browser } from '../lib/compat.js';
-import { getSettings, DEFAULT_SETTINGS, DEFAULT_DOC_SYSTEM_PROMPT, getEffectiveDocSystemPrompt, isPromptUnchangedFromAnyTargetDefault } from '../lib/storage.js';
+import { getSettings, syncStore, DEFAULT_SETTINGS, DEFAULT_DOC_SYSTEM_PROMPT, getEffectiveDocSystemPrompt, isPromptUnchangedFromAnyTargetDefault } from '../lib/storage.js';
 import * as cache from '../lib/cache.js';
 import { temperatureSupport } from '../lib/model-pricing.js';
 import { IS_IOS_BUILD } from '../lib/distribution.js';
@@ -137,8 +137,8 @@ async function save() {
 
 async function _saveImpl() {
   // 讀現有 settings 再 merge — 不踩到使用者其他設定
-  const existing = (await browser.storage.sync.get(null)) || {};
-  const td = existing.translateDoc || {};
+  // syncStore：長 Prompt 超過 sync 單項上限時分段存，讀回來的是接好的內容
+  const { translateDoc: td = {} } = await syncStore.get('translateDoc');
   // temperature:空字串 / 非數字 → 退回預設,合法數字(含 0)保留
   const tempRaw = parseFloat($('td-temperature').value);
   const tempClean = (Number.isFinite(tempRaw) && tempRaw >= 0 && tempRaw <= 2)
@@ -151,7 +151,7 @@ async function _saveImpl() {
     applyFixedGlossary: $('td-applyFixedGlossary').checked,
     temperature: tempClean,
   };
-  await browser.storage.sync.set({ translateDoc: merged });
+  await syncStore.set({ translateDoc: merged });
   showSaveBar('saved', t('doc.settingsPage.saveBar.saved'));
 }
 

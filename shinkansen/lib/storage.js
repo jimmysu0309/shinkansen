@@ -1029,6 +1029,205 @@ export async function overlayLocalSettings(saved) {
   return saved;
 }
 
+// ─── 長 Prompt 分段存（storage.sync 單項上限 8,192 bytes）──────────────────────
+// 自訂 Prompt 是長度不設限的使用者文字，跟同一項裡的其他欄位加起來超過單項上限時，
+// 把 Prompt 抽出來切成數段、各存一個 sync key，照樣跨裝置同步。
+//
+// 儲存形式（只在超過門檻時才出現；沒超過就跟以前一樣整項原樣存）：
+//   <key>            = { …其他欄位, <field>: '', _skChunked: { <field>: { n, id } } }
+//   _skc.<key>.<field>.<i> = '<id>:<第 i 段文字>'（i = 0 … n-1）
+// 原欄位留空字串 → 還沒更新的舊版（其他裝置）讀到會退回預設 Prompt，不會讀到半截文字。
+// id 每次寫入重新產生：各段跨裝置同步的到達時間不同，id 對不上（新舊混雜）或缺段時
+// 一律當作「這個欄位目前沒有值」，不拼出新舊混雜的 Prompt。
+//
+// 分工（單一入口，其他地方不自己拼 / 拆）：
+//   - 讀：getSettings 與 syncStore.get 回傳的都是還原後的內容（不含 _skChunked 與 _skc.* key）
+//   - 寫：凡是「拿還原後的內容寫回去」的地方一律走 syncStore.set / setSettings
+//   - 直接 sync.get → 改一個小欄位 → sync.set 寫回同一項的地方（工具列圖示選單的開關等）
+//     讀寫的都是儲存形式，_skChunked 原樣帶回去，不需要改
+export const CHUNKED_PROMPT_FIELDS = [
+  ['geminiConfig', 'systemInstruction'],
+  ['glossary', 'prompt'],
+  ['ytSubtitle', 'systemPrompt'],
+  ['customProvider', 'systemPrompt'],
+  ['translateDoc', 'systemPrompt'],
+];
+export const CHUNK_MARKER = '_skChunked';
+export const CHUNK_KEY_PREFIX = '_skc.';
+// 一個欄位最多幾段。16 段 × 6,000 ≈ 96KB，已接近 sync 總容量（102,400 bytes），再多也存不進
+export const CHUNK_MAX_PARTS = 16;
+// 整項超過這個大小才分段；每段的大小上限。都離 8,192 留一段距離：各瀏覽器算法不同
+// （有的另外把 < 之類的字元轉成 6 bytes 的 \uXXXX），這裡用偏保守的估法
+const CHUNK_ITEM_THRESHOLD = 7000;
+const CHUNK_PART_BUDGET = 6000;
+
+const _chunkFieldsOf = (key) => CHUNKED_PROMPT_FIELDS.filter(([k]) => k === key).map(([, f]) => f);
+const _chunkKey = (key, field, i) => `${CHUNK_KEY_PREFIX}${key}.${field}.${i}`;
+const _utf8 = new TextEncoder();
+/** 一段文字存進 sync 大約佔多少 bytes（偏保守：JSON 字串的 UTF-8 長度，< > & ' 各多算 5） */
+function _storedCost(str) {
+  const json = JSON.stringify(str);
+  let extra = 0;
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i);
+    if (c === 0x3c || c === 0x3e || c === 0x26 || c === 0x27 || c === 0x2028 || c === 0x2029) extra += 5;
+  }
+  return _utf8.encode(json).length + extra;
+}
+/** 把文字切成每段不超過 budget 的數段（不切開代理對） */
+function _splitByCost(str, budget) {
+  const parts = [];
+  let cur = '', cost = 2;
+  for (const ch of str) {
+    const c = _storedCost(ch) - 2;
+    if (cur && cost + c > budget) { parts.push(cur); cur = ''; cost = 2; }
+    cur += ch; cost += c;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+function _isPlainObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+
+/** 拿掉儲存形式的記號（內容不還原）。給「只關心其他欄位」的地方用 */
+export function stripChunkMarker(value) {
+  if (!_isPlainObject(value) || !(CHUNK_MARKER in value)) return value;
+  const out = { ...value };
+  delete out[CHUNK_MARKER];
+  return out;
+}
+
+/**
+ * 儲存形式 → 還原後的內容（純函式，不讀 storage）。
+ * @param {object} raw  sync.get 的結果，需含相關的 _skc.* key（get(null) 一定有）
+ * @returns {object} 新物件：分段的欄位已接回、_skChunked 與 _skc.* key 都拿掉
+ */
+export function inflateChunkedSettings(raw) {
+  const out = {};
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (!k.startsWith(CHUNK_KEY_PREFIX)) out[k] = v;
+  }
+  for (const [key, field] of CHUNKED_PROMPT_FIELDS) {
+    const item = out[key];
+    if (!_isPlainObject(item) || !(CHUNK_MARKER in item)) continue;
+    const info = _isPlainObject(item[CHUNK_MARKER]) ? item[CHUNK_MARKER][field] : null;
+    const next = { ...item };
+    if (_isPlainObject(info) && Number.isInteger(info.n) && info.n > 0 && info.n <= CHUNK_MAX_PARTS && typeof info.id === 'string') {
+      const prefix = info.id + ':';
+      const parts = [];
+      for (let i = 0; i < info.n; i++) {
+        const part = raw[_chunkKey(key, field, i)];
+        if (typeof part !== 'string' || !part.startsWith(prefix)) { parts.length = 0; break; }
+        parts.push(part.slice(prefix.length));
+      }
+      // 缺段 / 新舊混雜 → 維持空字串（= 用預設 Prompt），不拼半截
+      if (parts.length === info.n) next[field] = parts.join('');
+    }
+    // 同一項的最後一個分段欄位處理完才拿掉記號
+    out[key] = next;
+  }
+  for (const [key] of CHUNKED_PROMPT_FIELDS) {
+    if (_isPlainObject(out[key]) && CHUNK_MARKER in out[key]) {
+      out[key] = { ...out[key] };
+      delete out[key][CHUNK_MARKER];
+    }
+  }
+  return out;
+}
+
+/**
+ * 還原後的內容 → 要對 sync 做的寫入（純函式，同步）。
+ * @param {object} patch  { key: 還原後的值 }
+ * @returns {{ set: object, remove: string[] }}  remove = 這次用不到的舊分段 key
+ */
+export function deflateChunkedSettings(patch) {
+  const set = {};
+  const remove = [];
+  for (const [key, valueIn] of Object.entries(patch || {})) {
+    const fields = _chunkFieldsOf(key);
+    if (fields.length === 0 || !_isPlainObject(valueIn)) { set[key] = valueIn; continue; }
+    let value = stripChunkMarker(valueIn);
+    const marker = {};
+    const itemCost = (v) => _utf8.encode(key).length + _storedCost(v);
+    for (const field of fields) {
+      let n = 0;
+      const text = value[field];
+      if (typeof text === 'string' && text && itemCost(value) > CHUNK_ITEM_THRESHOLD) {
+        const parts = _splitByCost(text, CHUNK_PART_BUDGET);
+        // 超過段數上限：不分段，原樣送出，由瀏覽器拒絕並走既有的「太長」提示
+        if (parts.length <= CHUNK_MAX_PARTS) {
+          const id = Math.random().toString(36).slice(2, 8);
+          parts.forEach((part, i) => { set[_chunkKey(key, field, i)] = `${id}:${part}`; });
+          marker[field] = { n: parts.length, id };
+          value = { ...value, [field]: '' };
+          n = parts.length;
+        }
+      }
+      for (let i = n; i < CHUNK_MAX_PARTS; i++) remove.push(_chunkKey(key, field, i));
+    }
+    set[key] = Object.keys(marker).length ? { ...value, [CHUNK_MARKER]: marker } : value;
+  }
+  return { set, remove };
+}
+
+// 上面那組 remove 每次都列滿 16 段，絕大多數時候 storage 裡根本沒有分段。記下「目前確定
+// 沒有任何分段」的項目，之後同一項沒分段就不必再送一次 remove（省一次 sync 寫入額度）
+const _noChunksKnown = new Set();
+
+/**
+ * 以「還原後的內容」讀寫 storage.sync 的入口。介面比照 storage.sync 的 get / set / remove。
+ * set / remove 在回傳前就把 storage 呼叫發出去（不先 await），關頁當下呼叫也送得出去。
+ */
+export const syncStore = {
+  async get(keys) {
+    if (keys == null) return inflateChunkedSettings(await browser.storage.sync.get(null));
+    const list = Array.isArray(keys) ? keys : [keys];
+    const raw = await browser.storage.sync.get(list);
+    const chunkKeys = [];
+    for (const key of list) {
+      const m = _isPlainObject(raw[key]) ? raw[key][CHUNK_MARKER] : null;
+      if (!_isPlainObject(m)) continue;
+      for (const field of _chunkFieldsOf(key)) {
+        const n = Number.isInteger(m[field]?.n) ? Math.min(m[field].n, CHUNK_MAX_PARTS) : 0;
+        for (let i = 0; i < n; i++) chunkKeys.push(_chunkKey(key, field, i));
+      }
+    }
+    const chunks = chunkKeys.length ? await browser.storage.sync.get(chunkKeys) : {};
+    return inflateChunkedSettings({ ...raw, ...chunks });
+  },
+  set(patch) {
+    const { set, remove } = deflateChunkedSettings(patch);
+    const stale = [];
+    const touched = new Set(Object.keys(patch || {}).filter((k) => _chunkFieldsOf(k).length));
+    for (const key of touched) {
+      const chunked = _isPlainObject(set[key]) && CHUNK_MARKER in set[key];
+      if (!chunked && _noChunksKnown.has(key)) continue;
+      const prefix = `${CHUNK_KEY_PREFIX}${key}.`;
+      stale.push(...remove.filter((k) => k.startsWith(prefix)));
+    }
+    let pSet, pRemove;
+    try {
+      pSet = browser.storage.sync.set(set);
+      pRemove = stale.length ? browser.storage.sync.remove(stale) : null;
+    } catch (err) { return Promise.reject(err); }
+    return Promise.all([pSet, pRemove]).then(() => {
+      for (const key of touched) {
+        if (_isPlainObject(set[key]) && CHUNK_MARKER in set[key]) _noChunksKnown.delete(key);
+        else _noChunksKnown.add(key);
+      }
+    });
+  },
+  remove(keys) {
+    const list = Array.isArray(keys) ? keys : [keys];
+    const all = [...list];
+    for (const key of list) {
+      for (const field of _chunkFieldsOf(key)) {
+        for (let i = 0; i < CHUNK_MAX_PARTS; i++) all.push(_chunkKey(key, field, i));
+      }
+    }
+    return browser.storage.sync.remove(all);
+  },
+};
+
 // 一次性遷移（2026-09-11 code review S-1）：Instapaper OAuth token / secret 從 sync 搬到
 // local。sync 整包會被 Debug Bridge GET_STORAGE 與 options「匯出設定」帶出，帳號憑證不該
 // 跟設定偏好同一個池（與 apiKey 同設計）。username 非機密，留在 sync 供 options 顯示連結狀態。
@@ -1170,7 +1369,8 @@ export async function getSettingsCached() {
 }
 
 export async function getSettings() {
-  const saved = await browser.storage.sync.get(null);
+  const rawSaved = await browser.storage.sync.get(null);
+  let saved = rawSaved;
   await migrateApiKeyIfNeeded(saved);
   await migrateInstapaperTokenIfNeeded(saved);
   await migrateGeminiFlashLiteModelIfNeeded(saved);
@@ -1179,6 +1379,8 @@ export async function getSettings() {
   await migrateGemini37FlashModelIfNeeded(saved);
   // 大項設定（固定術語表 / 禁用詞）存 local：sync 殘留先搬過去，再以 local 為準（批次 6）
   await migrateLargeKeysToLocalIfNeeded(saved);
+  // 遷移都是對儲存形式原地改寫，做完才把分段存的長 Prompt 接回來（之後一律用還原後的內容）
+  saved = inflateChunkedSettings(rawSaved);
   // local 一次讀完：apiKey（v0.62 起的正規位置）+ customProvider apiKey + 大項設定
   const localAll = await browser.storage.local.get([API_KEY_STORAGE_KEY, CUSTOM_PROVIDER_API_KEY, CUSTOM_PROVIDER_HEADERS_KEY, ...LOCAL_SETTINGS_KEYS]);
   for (const k of LOCAL_SETTINGS_KEYS) {
@@ -1294,6 +1496,7 @@ export async function setSettings(patch) {
     await browser.storage.local.set(localPart);
   }
   if (Object.keys(syncPart).length > 0) {
-    await browser.storage.sync.set(syncPart);
+    // 長 Prompt 超過 sync 單項上限時分段存（syncStore）
+    await syncStore.set(syncPart);
   }
 }

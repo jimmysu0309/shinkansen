@@ -316,7 +316,7 @@ The glossary has two layers: "Global" applies to all sites; "Domain-specific" on
 
 The custom glossary takes priority over auto glossary consistency. During translation, glossary instructions are placed at the very end of the system prompt — the position the LLM weights most heavily. After editing the glossary, no need to manually clear the cache; Shinkansen invalidates old entries automatically.
 
-The custom glossary and the blocked-word list are stored locally in your browser (not subject to the browser sync quota of 8KB per item, so hundreds of entries fit) and are not synced across devices; to move them to another device use "Import / Export settings" or "Settings across devices" on the settings page — both include the two lists.
+The custom glossary and the blocked-word list are stored locally in your browser (not subject to the browser sync quota of 8KB per item, so hundreds of entries fit) and are not synced across devices; to move them to another device use "Import / Export settings" or "Settings across devices" on the settings page — both include the two lists. Long custom prompts are fine too: when a prompt exceeds the per-item sync quota it is stored in several parts automatically and still syncs across devices.
 
 ## Custom models (OpenAI-compatible endpoints)
 
@@ -385,7 +385,7 @@ Off by default. Recommended only for articles where precision matters (e.g., lon
 
 ## Current version
 
-v2.8.10 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
+v2.8.11 — full feature list and specs in [SPEC.md](SPEC.md) (Traditional Chinese only).
 
 ## License
 

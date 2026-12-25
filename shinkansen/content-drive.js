@@ -256,9 +256,30 @@
         JSON.stringify({ event: 'command', func: 'unloadModule', args: ['captions'] }),
         'https://youtube.googleapis.com'
       );
+      // 記下「原生字幕是我們關掉的」：關閉字幕翻譯時才知道要不要開回來
+      DRIVE.nativeCaptionsUnloaded = true;
       SK.sendLog('info', 'drive', 'sent unloadModule captions');
     } catch (e) {
       SK.sendLog('warn', 'drive', 'unloadModule captions failed', { error: e?.message || String(e) });
+    }
+  }
+
+  // ─── 關閉字幕翻譯時把原生 CC 開回來 ──────────────────
+  // 字幕翻譯一定是使用者按過 CC（原生字幕開著）才啟動，啟動時由 _disablePlayerCaptions 關掉；
+  // 所以「回到開翻譯之前的狀態」= 是我們關的就開回來，不是我們關的（還沒啟動過）就不動。
+  // loadModule 讓播放器重新載入字幕模組、重抓一次字幕；那次重抓送進來的字幕在關閉期間
+  // 由 _handleCaptionsMessage 開頭直接略過，不會又啟動翻譯。
+  function _restorePlayerCaptions() {
+    if (!DRIVE.nativeCaptionsUnloaded || !DRIVE.iframeEl?.contentWindow) return;
+    try {
+      DRIVE.iframeEl.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'loadModule', args: ['captions'] }),
+        'https://youtube.googleapis.com'
+      );
+      DRIVE.nativeCaptionsUnloaded = false;
+      SK.sendLog('info', 'drive', 'sent loadModule captions (restore native CC)');
+    } catch (e) {
+      SK.sendLog('warn', 'drive', 'loadModule captions failed', { error: e?.message || String(e) });
     }
   }
 
@@ -622,6 +643,7 @@
     // 讓下一幀 _renderActiveCue 必走完整路徑：關 → 清掉畫面上的譯文；開 → 立刻畫回目前這句
     DRIVE.currentEntryIdx = -2;
     if (next) _resumePendingBatches();
+    else _restorePlayerCaptions();
     return true;
   }
 

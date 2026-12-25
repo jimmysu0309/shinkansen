@@ -329,6 +329,12 @@
       // 不寫 storage)。cage 進不了選單,實機驗「關閉後恢復原文字幕」用
       if (!SK._xSetTabSubtitle) { respond({ ok: false, error: 'not on X page' }); }
       else { respond({ ok: true, enabled: SK._xSetTabSubtitle(!!e.detail?.enabled) }); }
+    } else if (action === 'DRIVE_SET_SUBTITLE') {
+      // Debug Bridge:撥本分頁的 Drive 影片字幕翻譯開關(與工具列圖示選單 / 全域設定共用同一個
+      // 入口 _setAutoTranslate,只影響本分頁、不寫 storage)。cage 進不了選單,實機驗
+      // 「關閉後原生字幕開回來」用
+      if (!SK._driveSetAutoTranslate || location.hostname !== 'drive.google.com') { respond({ ok: false, error: 'not on Drive page' }); }
+      else { respond({ ok: true, changed: SK._driveSetAutoTranslate(!!e.detail?.enabled) }); }
     } else if (action === 'GET_X_DEBUG') {
       // Debug Bridge:X 影片字幕狀態快照(各影片的字幕軌 mode / cue 數、各 media 的翻譯進度)
       if (!SK._xDebugState) { respond({ ok: false, error: 'not on X page' }); }

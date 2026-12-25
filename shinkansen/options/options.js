@@ -2,7 +2,7 @@
 // v1.0.4: 改為 ES module，從 lib/ 匯入共用常數與工具函式，消除重複程式碼。
 
 import { browser } from '../lib/compat.js';
-import { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT, DEFAULT_GLOSSARY_PROMPT, DEFAULT_SUBTITLE_SYSTEM_PROMPT, DEFAULT_FORBIDDEN_TERMS, isLegacyDefaultForbiddenTerms, TARGET_LANGUAGES, UI_LANGUAGES, getEffectiveSystemPrompt, getEffectiveSubtitleSystemPrompt, getEffectiveGlossaryPrompt, isPromptUnchangedFromDefault, isPromptUnchangedFromAnyTargetDefault, LOCAL_SETTINGS_KEYS, migrateLargeKeysToLocalIfNeeded, overlayLocalSettings, splitSettingsPatch } from '../lib/storage.js';
+import { DEFAULT_SETTINGS, DEFAULT_SYSTEM_PROMPT, DEFAULT_GLOSSARY_PROMPT, DEFAULT_SUBTITLE_SYSTEM_PROMPT, DEFAULT_FORBIDDEN_TERMS, isLegacyDefaultForbiddenTerms, TARGET_LANGUAGES, UI_LANGUAGES, getEffectiveSystemPrompt, getEffectiveSubtitleSystemPrompt, getEffectiveGlossaryPrompt, isPromptUnchangedFromDefault, isPromptUnchangedFromAnyTargetDefault, LOCAL_SETTINGS_KEYS, migrateLargeKeysToLocalIfNeeded, overlayLocalSettings, splitSettingsPatch, syncStore, stripChunkMarker } from '../lib/storage.js';
 import { formatTokens, formatUSD, formatMoney, parseUserNum, buildUsageCsvFilename, formatYmdHms, resolveDisplayCurrency } from '../lib/format.js';
 import { sanitizeImport as sanitizeImportImpl, importChangesCustomProviderOrigin, mergeImportOverCurrent, isDifferentOrigin, IMPORT_MERGE_KEYS, SETTINGS_SYNC_KEYS, buildSyncSettings, parseSyncSettings } from './import-sanitize.js';
 import { isWorthNotifying, buildUpdateDownloadUrl } from '../lib/update-check.js'; // v1.6.5
@@ -97,7 +97,8 @@ let _currentTargetLang = DEFAULT_SETTINGS.targetLanguage;
 let _uiLangChangeSubscribed = false;
 
 async function load() {
-  const saved = await browser.storage.sync.get(null);
+  // syncStore：分段存的長 Prompt 已接回（lib/storage.js「長 Prompt 分段存」）
+  const saved = await syncStore.get(null);
   // 固定術語表 / 禁用詞存 local（批次 6）：sync 殘留先搬，再以 local 覆蓋
   await migrateLargeKeysToLocalIfNeeded(saved);
   await overlayLocalSettings(saved);
@@ -1379,7 +1380,7 @@ browser.storage.onChanged.addListener((changes, area) => {
   for (const k of _SYNC_EXISTING_KEYS) {
     if (!changes[k]) continue;
     if (changes[k].newValue === undefined) delete _syncExisting[k];
-    else _syncExisting[k] = changes[k].newValue;
+    else _syncExisting[k] = stripChunkMarker(changes[k].newValue);
   }
 });
 
@@ -1463,7 +1464,7 @@ function _issueWrites(pending) {
     ? settle(() => Promise.all([browser.storage.local.remove(localRemove), browser.storage.sync.remove(localRemove)]))
     : none;
   const syncKeys = Object.keys(syncSet);
-  const pSyncSet = syncKeys.length ? settle(() => browser.storage.sync.set(syncSet)) : none;
+  const pSyncSet = syncKeys.length ? settle(() => syncStore.set(syncSet)) : none;
 
   return (async () => {
     const [errLocalSet, errLocalRemove, errSyncSet] = await Promise.all([pLocalSet, pLocalRemove, pSyncSet]);
@@ -1488,7 +1489,7 @@ function _issueWrites(pending) {
       // 逐項重送，把存得進的先存好，只留下真正有問題的那一項回報——哪一項過不了由瀏覽器
       // 自己判定，不自己算位元組（各瀏覽器計算方式不同）
       for (const e of syncEntries) {
-        const err = await settle(() => browser.storage.sync.set({ [e.key]: e.value }));
+        const err = await settle(() => syncStore.set({ [e.key]: e.value }));
         if (err) failed.push({ entry: e, error: err }); else done(e);
       }
     }
@@ -2236,7 +2237,7 @@ $('reset-defaults').addEventListener('click', async () => {
   // 原端點若是別的主機，那把金鑰留著就會被送到預設主機 → 一併清掉並告知；
   // 端點本來就在預設主機（同 origin）則保留
   const defaultCpBaseUrl = DEFAULT_SETTINGS.customProvider.baseUrl;
-  const { customProvider: cpBeforeReset } = await browser.storage.sync.get('customProvider');
+  const { customProvider: cpBeforeReset } = await syncStore.get('customProvider');
   const cpBaseUrlBeforeReset = (cpBeforeReset && typeof cpBeforeReset.baseUrl === 'string')
     ? cpBeforeReset.baseUrl : defaultCpBaseUrl;
   let cpKeyCleared = false;
@@ -2259,7 +2260,7 @@ $('reset-defaults').addEventListener('click', async () => {
 // v0.88: 舊的 view-logs 按鈕已移除，Log 改為獨立分頁
 
 $('export-settings').addEventListener('click', async () => {
-  const all = await browser.storage.sync.get(null);
+  const all = await syncStore.get(null);
   // 固定術語表 / 禁用詞存 local（批次 6），備份檔仍要含
   await overlayLocalSettings(all);
   // apiKey 不納入匯出（apiKey 本來就存在 local 不在 sync，defensive 再 delete 一次）
@@ -2286,7 +2287,7 @@ async function snapshotBeforeImport(keys) {
   const localKeys = [...keys.filter((k) => LOCAL_SETTINGS_KEYS.includes(k)), ...CP_CREDENTIAL_KEYS];
   const syncKeys = keys.filter((k) => !LOCAL_SETTINGS_KEYS.includes(k));
   const [sync, local] = await Promise.all([
-    browser.storage.sync.get(syncKeys),
+    syncStore.get(syncKeys),
     browser.storage.local.get(localKeys),
   ]);
   return { sync, local, syncKeys, localKeys };
@@ -2295,8 +2296,8 @@ async function restoreImportSnapshot({ sync, local, syncKeys, localKeys }) {
   const missing = (keys, obj) => keys.filter((k) => !(k in obj));
   await browser.storage.local.set(local);
   await browser.storage.local.remove(missing(localKeys, local));
-  await browser.storage.sync.remove(missing(syncKeys, sync));
-  await browser.storage.sync.set(sync);
+  await syncStore.remove(missing(syncKeys, sync));
+  await syncStore.set(sync);
 }
 
 $('import-file').addEventListener('click', () => $('import-input').click());
@@ -2318,7 +2319,7 @@ $('import-input').addEventListener('change', async (e) => {
     // 子物件以「現值 ← 匯入值」逐欄合併後才寫入（code review 2026-11-15 O-2）：
     // sync.set 是整顆取代，匯入檔沒列的欄位不可因此被重設回預設
     await quiesceAutoSave();
-    const curSync = await browser.storage.sync.get(IMPORT_MERGE_KEYS);
+    const curSync = await syncStore.get(IMPORT_MERGE_KEYS);
     const merged = mergeImportOverCurrent(clean, curSync);
     // 2026-10-20 security review：baseUrl 換到不同 origin 時清掉既有自訂模型金鑰，
     // 避免匯入檔把使用者的 Bearer key 導到別的主機（規則見 importChangesCustomProviderOrigin）。
@@ -2343,7 +2344,7 @@ $('import-input').addEventListener('change', async (e) => {
     const { syncPart, localPart } = splitSettingsPatch(merged);
     try {
       if (Object.keys(localPart).length > 0) await browser.storage.local.set(localPart);
-      if (Object.keys(syncPart).length > 0) await browser.storage.sync.set(syncPart);
+      if (Object.keys(syncPart).length > 0) await syncStore.set(syncPart);
     } catch (err) {
       // 寫到一半失敗（例如某一項超過同步空間的單項上限）：整份退回匯入前的樣子，
       // 不留下「金鑰已清、術語表已換、其餘設定沒進去」的半套設定（2026-12-24 L-4）
@@ -2416,7 +2417,7 @@ async function runSettingsSync(fn) {
 /** 目前的值（存在的 key 才會出現在結果裡，復原時才分得出「原本就沒有」） */
 async function snapshotSyncedSettings() {
   const [sync, local] = await Promise.all([
-    browser.storage.sync.get(SETTINGS_SYNC_KEYS),
+    syncStore.get(SETTINGS_SYNC_KEYS),
     browser.storage.local.get([...LOCAL_SETTINGS_KEYS, ...CP_CREDENTIAL_KEYS]),
   ]);
   return { sync, local };
@@ -2426,8 +2427,8 @@ async function restoreSyncedSettings({ sync, local }) {
   const missing = (keys, obj) => keys.filter((k) => !(k in obj));
   await browser.storage.local.set(local);
   await browser.storage.local.remove(missing([...LOCAL_SETTINGS_KEYS, ...CP_CREDENTIAL_KEYS], local));
-  await browser.storage.sync.remove(missing(SETTINGS_SYNC_KEYS, sync));
-  await browser.storage.sync.set(sync);
+  await syncStore.remove(missing(SETTINGS_SYNC_KEYS, sync));
+  await syncStore.set(sync);
 }
 
 $('settings-sync-save').addEventListener('click', () => runSettingsSync(async () => {
@@ -2436,7 +2437,7 @@ $('settings-sync-save').addEventListener('click', () => runSettingsSync(async ()
   // 上次就是這台存的不必問；別台存的要讓使用者知道會蓋掉誰的
   if (remote.settings && !remote.isOwn
     && !confirm(_t('options.settingsSync.replaceConfirm', { device: remote.deviceName, time: fmtTime(remote.updatedAt) }))) return '';
-  const saved = await overlayLocalSettings(await browser.storage.sync.get(null));
+  const saved = await overlayLocalSettings(await syncStore.get(null));
   await settingsSyncRequest('SETTINGS_SYNC_SAVE', { settings: buildSyncSettings(saved), baseRevision: remote.revision });
   return _t('options.settingsSync.saved');
 }));
@@ -2462,9 +2463,9 @@ $('settings-sync-apply').addEventListener('click', () => runSettingsSync(async (
     if (endpointChanged) await browser.storage.local.remove(CP_CREDENTIAL_KEYS);
     const { syncPart, localPart } = splitSettingsPatch(merged);
     await browser.storage.local.set(localPart);
-    await browser.storage.sync.set(syncPart);
+    await syncStore.set(syncPart);
     await browser.storage.local.remove(reset.filter((k) => LOCAL_SETTINGS_KEYS.includes(k)));
-    await browser.storage.sync.remove(reset);
+    await syncStore.remove(reset);
   } catch (err) {
     // 寫到一半失敗（例如超過同步空間上限）：整份退回，不留下一半新一半舊的設定
     await restoreSyncedSettings(before);
@@ -3588,9 +3589,19 @@ function logKey(entry) { return `${entry.t}|${entry.seq}|${entry.category}|${ent
 
 // 分類篩選下拉的選項跟著「實際出現過的分類」補齊：HTML 只列了常用的幾種，其餘分類
 //（update-check、exchange-rate 等）的紀錄看得到卻篩不出來（code review 2026-12-24 L-T6）。
-// 補上的選項直接顯示分類代號（與表格「分類」欄顯示的字相同）。分類字串來自 log 內容，
+// 補上的選項：已知分類顯示 8 語名稱（data-i18n 一併掛上，介面語言切換時 applyI18n 會重翻）；
+// 表上沒有的分類顯示代號（與表格「分類」欄顯示的字相同）。分類字串來自 log 內容，
 // 只收代號形狀的值、設數量上限，並以 textContent 寫入
 const _LOG_CAT_OPTION_MAX = 40;
+const _LOG_CAT_I18N = {
+  'update-check': 'options.log.catUpdateCheck',
+  'exchange-rate': 'options.log.catExchangeRate',
+  'host-settings': 'options.log.catHostSettings',
+  scan: 'options.log.catScan',
+  summary: 'options.log.catSummary',
+  inject: 'options.log.catInject',
+  x: 'options.log.catX',
+};
 function ensureLogCategoryOption(category) {
   if (typeof category !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(category)) return;
   const select = $('log-category-filter');
@@ -3598,7 +3609,9 @@ function ensureLogCategoryOption(category) {
   for (const opt of select.options) if (opt.value === category) return;
   const opt = document.createElement('option');
   opt.value = category;
-  opt.textContent = category;
+  const i18nKey = Object.prototype.hasOwnProperty.call(_LOG_CAT_I18N, category) ? _LOG_CAT_I18N[category] : null;
+  if (i18nKey) { opt.dataset.i18n = i18nKey; opt.textContent = _t(i18nKey); }
+  else opt.textContent = category;
   select.appendChild(opt);
 }
 
