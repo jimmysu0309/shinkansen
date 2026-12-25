@@ -23,6 +23,10 @@
 
 import { getPricingForModel } from '../lib/model-pricing.js';
 import { serviceTierMultiplier } from '../lib/billing.js';
+import { detectDocFormat, docExtRegex } from './doc-kinds.js';
+
+// 副檔名 / MIME 的事實在 doc-kinds.js
+const EPUB_EXT_RE = docExtRegex(['epub']);
 
 // 「有可翻文字」判斷的單一資料源（epub / docx / txt / md / subtitle 各引擎共用）。
 // 2026-09-11 code review P1-3：原本各引擎各自手寫「拉丁 / Latin-1 / 西里爾 / CJK / 假名 / 諺文」區段三份，
@@ -63,11 +67,14 @@ export class EpubParseError extends Error {
   }
 }
 
-// ─── preflight ────────────────────────────────────────────
+// ─── 偵測 / preflight ─────────────────────────────────────
+/** 副檔名或 MIME 任一命中即視為 EPUB */
+export function detectEpubFile(file) {
+  return detectDocFormat(file, ['epub']) === 'epub';
+}
+
 export function preflightEpubFile(file) {
-  const isEpubExt = /\.epub$/i.test(file.name || '');
-  const isEpubMime = (file.type || '') === 'application/epub+zip';
-  if (!isEpubExt && !isEpubMime) {
+  if (!detectEpubFile(file)) {
     return { level: 'error', code: 'not-epub' };
   }
   if (file.size > EPUB_LIMITS.hardMaxBytes) {
@@ -561,7 +568,7 @@ export async function parseEpub(file, onProgress = () => {}, opts = {}) {
   const packageEl = opfDoc.documentElement;
   const meta = {
     filename: file.name,
-    title: dc('title') || file.name.replace(/\.epub$/i, ''),
+    title: dc('title') || file.name.replace(EPUB_EXT_RE, ''),
     author: dc('creator') || '',
     language: dc('language') || '',
     identifier: dc('identifier') || '',

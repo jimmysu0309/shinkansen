@@ -207,17 +207,23 @@
   // m.youtube.com 沒有 .ytp-subtitles-button,isolated world 的 forceSubtitleReload
   // 無按鈕可點。改用 #movie_player 的 captions module API 控制 CC:
   //   op: 'status' → 回報 CC 是否開啟(getOption('captions','track') 有 languageCode = 開)
-  //   op: 'enable' → loadModule('captions') + setOption 切到第一個可用軌
-  //                  (probe 實證:mweb 只 loadModule 不會發 timedtext XHR,必須 setOption
-  //                  指定軌才觸發;軌的最終選擇仍由 isolated 端 track chooser 透過
-  //                  shinkansen-yt-set-caption-track 修正,這裡只求「讓播放器發出 XHR」)
+  //   op: 'enable' → loadModule('captions') + setOption 指定軌
+  //                  （probe 實證：mweb 只 loadModule 不會發 timedtext XHR，必須 setOption
+  //                  指定軌才觸發）
+  //                  開哪一條軌：isolated 端在請求裡帶 track { languageCode, kind }（它用與
+  //                  啟動時同一套選軌規則算出來的：目標語原生軌 → 原音手動軌 → 原音自動字幕）。
+  //                  可用軌裡找得到就開那一條；沒帶或找不到才退第一條。
+  //                  不可一律取第一條：自動配音影片每條配音音軌各有一條自動字幕，軌的順序
+  //                  每次載入都不同，第一條常是配音的自動字幕——開了之後拿配音字幕去翻，
+  //                  而啟動時的選軌已經跑過（當時可能因廣告 / 換片拿不到資料而沒選），不會再修正
   //   op: 'disable' → unloadModule('captions') 關字幕（CC 本來就關則不動）
   //   op: 'reload' → unloadModule + loadModule + setOption 回原軌,強迫重發 XHR
   //                  (等同桌面「CC 關掉再開」)
   // 結果以 shinkansen-yt-cc-control-result 回送 { op, ok, ccOn, error }。
 
   window.addEventListener('shinkansen-yt-cc-control', (e) => {
-    const op = parseBridgeDetail(e)?.op || 'status';
+    const req = parseBridgeDetail(e);
+    const op = req?.op || 'status';
     let ok = false;
     let ccOn = false;
     let error = null;
@@ -238,10 +244,16 @@
       } else if (op === 'enable') {
         player.loadModule?.('captions');
         // 軌來源:tracklist(loadModule 後可能仍空)→ playerResponse captionTracks fallback
+        // 兩個來源都先找 isolated 端指定的那一條（語言碼與 kind 都相同），找不到才取第一條
+        const want = (req?.track && typeof req.track.languageCode === 'string' && req.track.languageCode)
+          ? { languageCode: req.track.languageCode, kind: req.track.kind || '' }
+          : null;
+        const pick = (arr) => (want && arr.find((t) => t
+          && t.languageCode === want.languageCode && (t.kind || '') === want.kind)) || arr[0];
         let track = null;
         try {
           const list = player.getOption?.('captions', 'tracklist');
-          if (Array.isArray(list) && list.length) track = list[0];
+          if (Array.isArray(list) && list.length) track = pick(list);
         } catch (_) {}
         if (!track) {
           let resp = null;
@@ -258,7 +270,7 @@
           const respVid = resp?.videoDetails?.videoId || null;
           if (urlVid && respVid && urlVid !== respVid) throw new Error('stale-player-response');
           const tracks = resp?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-          if (Array.isArray(tracks) && tracks.length) track = tracks[0];
+          if (Array.isArray(tracks) && tracks.length) track = pick(tracks);
         }
         if (!track?.languageCode) throw new Error('no-caption-track');
         player.setOption('captions', 'track', {

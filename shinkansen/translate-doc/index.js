@@ -16,7 +16,7 @@ import { formatMoney, resolveDisplayCurrency } from '../lib/format.js';
 import { getCachedRate, FALLBACK_USD_TWD_RATE } from '../lib/exchange-rate.js';
 // EPUB 翻譯（v2.0.11）
 import {
-  parseEpub, preflightEpubFile, estimateChapterCostUSD, cjkRatioOfBlocks, EPUB_LIMITS,
+  parseEpub, preflightEpubFile, detectEpubFile, estimateChapterCostUSD, cjkRatioOfBlocks, EPUB_LIMITS,
   buildBookGlossaryRounds, mergeBookGlossaries, glossaryGroupOf, normalizeNameSeparators,
   BOOK_GLOSSARY_MAX_TERMS,
 } from './epub-engine.js';
@@ -70,22 +70,21 @@ if (isTouchScreenDevice() && /\b(iPhone|iPad|iPod|Macintosh)\b/.test(navigator.u
   if (vp) vp.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0');
 }
 import { saveBlob } from '../lib/download.js';
+import {
+  BOOK_DOC_KINDS, DUAL_OUTPUT_KINDS, DOC_FILE_EXT_RE, DOC_FILE_ACCEPT, docFormatLabel, docOutputMime,
+} from './doc-kinds.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEBUG_RENDER_SCALE = 1.5;
 
 const $ = (id) => document.getElementById(id);
 
-// 書籍式文件 kind 集合：EPUB 之外的 txt / md / html（v2.0.87）與字幕檔
-// subtitle（srt / vtt / ass）走同一條章節清單 / 全書術語表 / 工作階段 /
-// 一致性掃描管線（單一資料源），只有解析與譯文檔下載端按 kind 分流。
-// PDF（kind 缺省）不在此列
-const BOOK_DOC_KINDS = new Set(['epub', 'txt', 'md', 'html', 'subtitle', 'docx']);
+// 書籍式文件：EPUB 之外的 txt / md / html（v2.0.87）、字幕檔 subtitle（srt / vtt / ass）
+// 與 Word 走同一條章節清單 / 全書術語表 / 工作階段 / 一致性掃描管線（單一資料源），只有
+// 解析與譯文檔下載端按 kind 分流。PDF（kind 缺省）不在此列。
+// 哪些 kind 屬於書籍式、本頁收哪些副檔名（DOC_FILE_EXT_RE：匯出術語表 / 工作階段 JSON
+// 命名時要去掉的來源副檔名）都由 doc-kinds.js 的種類表導出，這裡不另列清單
 const isBookDoc = (doc) => !!doc && BOOK_DOC_KINDS.has(doc.kind);
-
-// 匯出檔（術語表 / 工作階段 JSON）命名時要去掉的來源副檔名：本頁收的所有檔案類型。
-// 新增檔案類型時要跟著補——漏掉的會留在檔名裡（字幕檔曾匯出成 movie.srt-session.json）
-const DOC_FILE_EXT_RE = /\.(pdf|epub|docx|txt|md|markdown|html?|srt|vtt|ass|ssa)$/i;
 
 // i18n shortcut。lib/i18n.js 由 index.html `<script src>` 載入,attach 到
 // window.__SK.i18n。i18n 還沒載入時（init race）回 key 本身。
@@ -337,9 +336,7 @@ async function handleFile(file) {
   clearResultError();
 
   // EPUB 分流（v2.0.11）：副檔名 / MIME 命中就走 EPUB 管線，其餘維持 PDF 路徑
-  if (/\.epub$/i.test(file.name || '') || (file.type || '') === 'application/epub+zip') {
-    return handleBookFile(file, 'epub');
-  }
+  if (detectEpubFile(file)) return handleBookFile(file, 'epub');
   // Word（.docx）分流：副檔名 / MIME 明確,不與其他 kind 撞
   if (detectDocxFile(file)) return handleBookFile(file, 'docx');
   // 字幕檔分流：每則字幕一個 block，時間軸 / 樣式區塊原樣保留。
@@ -739,6 +736,8 @@ async function renderDebugPage() {
 function bindUploadUI() {
   const dropzone = $('dropzone');
   const fileInput = $('file-input');
+  // 檔案選擇器可選的類型由種類表導出（index.html 不另寫一份 accept 清單）
+  fileInput.accept = DOC_FILE_ACCEPT;
 
   dropzone.addEventListener('click', () => fileInput.click());
   dropzone.addEventListener('keydown', (e) => {
@@ -1612,7 +1611,7 @@ function openEditor() {
       textarea.className = 'edit-translation';
       // 用譯文 markdown 長度估 rows(中文密度 ~25 字/行,textarea ~45 字/行 × 2/3 安全
       // 係數);max 30 避免極長段落炸太高;openEditor 末尾還會跑一次 autoFit 用實際
-      // scrollHeight 微調(見 fitTextareaHeight)
+      // scrollHeight 微調(見 fitTextareaHeights)
       textarea.rows = Math.max(3, Math.min(30, Math.ceil((initialMd.length || 1) / 25)));
       // v2.0.78（批次 5 G2）：用 defaultValue 設初始值（同時設定 value），讓 saveEdits
       // 能以 `value !== defaultValue` 判斷「內容真的有變動」——只對變動 row 改狀態
@@ -1650,22 +1649,20 @@ function openEditor() {
   list.scrollTop = 0;
   // 手機版編輯頁改由整頁捲動（index.css body.runtime-phone）
   window.scrollTo(0, 0);
-  // showStage 後 textarea 才有實際 layout,此時 scrollHeight 才正確。一次 loop 把
-  // 所有 textarea 高度貼合內容(避免內容溢出產生 internal scroll)。read scrollHeight
-  // 會 force layout,200 段約 50-150ms blocking,只在 openEditor 一次,可接受
+  // showStage 後 textarea 才有實際 layout,此時 scrollHeight 才正確。把所有 textarea 高度
+  // 貼合內容(避免內容溢出產生 internal scroll)
   requestAnimationFrame(() => {
-    for (const ta of list.querySelectorAll('.edit-translation')) {
-      fitTextareaHeight(ta);
-    }
+    fitTextareaHeights([...list.querySelectorAll('.edit-translation')]);
   });
 }
 
-// 把 textarea 高度設成貼合內容(無 internal scroll)。caller 在 user 看不見的時機
-// 呼叫(初始 render / saveEdits 後)避免閃動。重設 height='auto' 讓 scrollHeight 反
-// 映 natural 高度,再寫回 px。最低 60px 對齊 CSS min-height。
-function fitTextareaHeight(ta) {
-  ta.style.height = 'auto';
-  ta.style.height = Math.max(60, ta.scrollHeight) + 'px';
+// 一批 textarea 一起貼合內容高度：先全部寫（height = auto）、再全部讀（scrollHeight）、
+// 最後全部寫回(最低 60px 對齊 CSS min-height)——整批只觸發一次版面計算。逐個「寫 → 讀 → 寫」的話每讀一次 scrollHeight
+// 都要重算整份清單的版面，段數多時是平方成長（3,000 段實測卡 1 秒以上）
+function fitTextareaHeights(textareas) {
+  for (const ta of textareas) ta.style.height = 'auto';
+  const heights = textareas.map((ta) => ta.scrollHeight);
+  textareas.forEach((ta, i) => { ta.style.height = Math.max(60, heights[i]) + 'px'; });
 }
 
 async function saveEdits() {
@@ -2709,6 +2706,20 @@ async function formatCostStr(usd) {
   }
 }
 
+// 進度列的累計費用：跟翻譯摘要走同一支 formatCostStr（幣別設定 + 匯率的單一資料源），
+// 不另外寫死美元。formatCostStr 要讀 storage 是非同步的，用序號確保晚到的舊結果不會
+// 蓋掉較新的進度
+let progressCostSeq = 0;
+function renderProgressCost(usd) {
+  const seq = ++progressCostSeq;
+  const el = $('translate-progress-cost');
+  if (!(usd > 0)) { el.textContent = ''; return; }
+  formatCostStr(usd).then((cost) => {
+    if (seq !== progressCostSeq) return;
+    el.textContent = t('doc.translating.progress.cost', { cost });
+  });
+}
+
 function setProgress(p) {
   const ratio = p.totalBlocks > 0 ? (p.translatedBlocks / p.totalBlocks) : 0;
   $('translate-progress-fill').style.width = `${(ratio * 100).toFixed(1)}%`;
@@ -2716,9 +2727,7 @@ function setProgress(p) {
   $('translate-progress-eta').textContent = p.estimatedRemainingSec > 0
     ? t('doc.translating.progress.eta', { time: formatSec(p.estimatedRemainingSec) })
     : '';
-  $('translate-progress-cost').textContent = p.cumulativeCostUSD > 0
-    ? t('doc.translating.progress.cost', { cost: p.cumulativeCostUSD.toFixed(4) })
-    : '';
+  renderProgressCost(p.cumulativeCostUSD);
   if (p.failedBlocks > 0) {
     $('translate-progress-failed').textContent = t('doc.translating.progress.failed', { n: p.failedBlocks });
     $('translate-progress-failed').hidden = false;
@@ -2952,7 +2961,7 @@ async function renderChapterList() {
     ? (doc.meta.epubVersion ? `EPUB ${doc.meta.epubVersion}` : 'EPUB')
     : doc.kind === 'subtitle'
       ? (SUBTITLE_FORMAT_LABELS[doc.subtitleFormat] || '—')
-      : ({ txt: 'TXT', md: 'Markdown', html: 'HTML', docx: 'Word (DOCX)' }[doc.kind] || '—');
+      : (docFormatLabel(doc.kind) || '—');
   $('chapters-count').textContent = String(doc.meta.chapterCount);
   $('chapters-chars').textContent = doc.stats.totalChars.toLocaleString('en-US');
 
@@ -3066,7 +3075,7 @@ async function renderChapterList() {
   setI18nText($('epub-dual-label'), dualNs + 'label');
   setI18nText($('epub-dual-opt-single'), dualNs + 'single');
   setI18nText($('epub-dual-opt-dual'), dualNs + 'dual');
-  dualWrap.hidden = !((doc.kind === 'epub' || doc.kind === 'subtitle' || doc.kind === 'docx') && epubHasAnyTranslation());
+  dualWrap.hidden = !(DUAL_OUTPUT_KINDS.has(doc.kind) && epubHasAnyTranslation());
   const cumRow = $('chapters-cumulative-row');
   if (epubCumulativeCostUSD > 0) {
     cumRow.hidden = false;
@@ -3406,7 +3415,7 @@ async function downloadTranslatedDocFile() {
       text = kind === 'html'
         ? await buildTranslatedHtmlDoc(currentDoc, settings.targetLanguage || 'zh-TW', dedupe)
         : buildTranslatedDocText(currentDoc, dedupe);
-      mime = kind === 'html' ? 'text/html' : kind === 'md' ? 'text/markdown' : 'text/plain';
+      mime = docOutputMime(kind);
       filename = translatedDocFilename(currentDoc.meta.filename, kind);
     }
     const blob = new Blob([text], { type: `${mime};charset=utf-8` });

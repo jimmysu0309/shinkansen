@@ -485,6 +485,74 @@ if (window.__shinkansen_loaded && !(window.__shinkansen_late_enable && window.__
     try { return window === window.top; } catch (_) { return true; }
   })();
 
+  // ─── 影片字幕「本分頁開關」與字幕設定同步（X / Google Drive 共用）──────────
+  // 兩站的字幕翻譯都共用 ytSubtitle 設定，也都有一個「只影響本分頁、不寫 storage」的開關
+  //（工具列圖示選單的 SET_TAB_SUBTITLE）。這套規則原本兩個檔案各寫一份，改一邊漏一邊
+  //（關掉後譯文還在、其他欄位變更把本分頁開關蓋回全域值），所以規則只寫在這裡：
+  //   - 讓位（同頁另一份較高版本勝出）後不可再被任何來源重新啟用
+  //   - 全域設定變更只在 autoTranslate「欄位本身」新舊值不同時才套到本分頁——ytSubtitle 是
+  //     整包寫入，調字幕大小、換引擎也會觸發 onChanged，照 newValue 無條件套用會蓋掉本分頁開關
+  //   - 引擎 / 模型先更新，再套開關：重開時接著翻的那一輪要用新設定
+  //   - 字幕雙語對照跟隨整頁 displayMode === 'dual'
+  // 狀態本身仍由各站自己持有（read / write），站點特有的動作經回呼進來：
+  //   onEnabled / onDisabled — 開關真的變動時（開：續翻 / 恢復顯示；關：收掉譯文）
+  //   onToggled(source) — 變動後的收尾（重繪、記錄），source 為 'tab'（選單）或 'global'（設定頁）
+  SK.createSubtitleTabSwitch = function createSubtitleTabSwitch({ read, write, isStoodDown, onEnabled, onDisabled, onToggled }) {
+    // 回傳是否有變動
+    function set(enabled) {
+      const next = !isStoodDown() && !!enabled;
+      if (next === read()) return false;
+      write(next);
+      if (next) onEnabled?.(); else onDisabled?.();
+      return true;
+    }
+    // 工具列圖示選單 / Debug Bridge 的入口：只改本分頁，回傳本分頁目前狀態
+    function setFromTab(enabled) {
+      if (set(!!enabled)) onToggled?.('tab');
+      return read();
+    }
+    // runtime 接線（各站通過自己的 host / frame 判斷後才呼叫，一個 frame 只接一次）：
+    //   onSubtitleSettings(ytSubtitle, { initial }) — 引擎 / 模型等其餘欄位
+    //   onDisplayMode(isDual, { initial }) / onTargetLanguage(value) / onLoaded() — 初次載入完成
+    function wire({ onSubtitleSettings, onDisplayMode, onTargetLanguage, onLoaded } = {}) {
+      // 訊息型別兩站共用（兩站不會同頁）。GET 讓選單顯示本分頁實際狀態而非全域設定值
+      browser.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (msg?.type === 'GET_TAB_SUBTITLE') {
+          sendResponse({ enabled: read() });
+          return;
+        }
+        if (msg?.type === 'SET_TAB_SUBTITLE') {
+          sendResponse({ enabled: setFromTab(msg.payload?.enabled) });
+        }
+      });
+      (async () => {
+        try {
+          const { ytSubtitle = {}, displayMode, targetLanguage } =
+            await browser.storage.sync.get(['ytSubtitle', 'displayMode', 'targetLanguage']);
+          onTargetLanguage?.(targetLanguage);
+          // 初次載入直接寫狀態、不走 set：此時還沒有東西可續翻 / 可收
+          write(!isStoodDown() && ytSubtitle.autoTranslate !== false);
+          onSubtitleSettings?.(ytSubtitle, { initial: true });
+          onDisplayMode?.(displayMode === 'dual', { initial: true });
+          onLoaded?.();
+        } catch { /* 維持預設 */ }
+      })();
+      browser.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'sync') return;
+        if (changes.targetLanguage) onTargetLanguage?.(changes.targetLanguage.newValue);
+        if (changes.ytSubtitle) {
+          const next = changes.ytSubtitle.newValue || {};
+          const nextAuto = next.autoTranslate !== false;
+          const prevAuto = (changes.ytSubtitle.oldValue || {}).autoTranslate !== false;
+          onSubtitleSettings?.(next, { initial: false });
+          if (nextAuto !== prevAuto && set(nextAuto)) onToggled?.('global');
+        }
+        if (changes.displayMode) onDisplayMode?.(changes.displayMode.newValue === 'dual', { initial: false });
+      });
+    }
+    return { set, setFromTab, wire };
+  };
+
   SK.safeSendMessage = function safeSendMessage(msg) {
     if (!SK.isExtensionContextAlive()) return Promise.resolve(undefined);
     try {
@@ -500,6 +568,54 @@ if (window.__shinkansen_loaded && !(window.__shinkansen_late_enable && window.__
       if (m.includes('Extension context invalidated')) return Promise.resolve(undefined);
       return Promise.reject(err);
     }
+  };
+
+  // ─── 字幕批次送出：帶逾時上限的 sendMessage ─────────────
+  // 字幕翻譯批次（YouTube 視窗批次 / 即時補翻）等的是「一則訊息的回覆」。背景那端被系統
+  // 回收（iOS 上會發生）而這個 promise 沒有被拒絕時，等待的那一方永遠等不到結果：該視窗
+  // 一直掛在「翻譯中」的簿記裡，到重新整理前都不會再送、畫面也沒有譯文。
+  // 這裡只加「等多久就放棄」的上限，不做任何讓背景保持存活的事。
+  // 逾時回傳的形狀與背景回報失敗時相同（ok: false + 錯誤碼），呼叫端不必另寫分支，
+  // 直接走既有的「這一批失敗」路徑（記 log、視窗留待重試）。
+  // 上限取 120 秒：背景對單次請求自己有逾時（45 秒，自訂模型 90 秒）並重試一次，正常情況
+  // 會在這之前回來；等超過這個時間的字幕對目前播放位置也早已過期，視窗留待重試即可。
+  // SK._subtitleBatchTimeoutMs 是 regression spec 縮短逾時用的覆寫點。
+  SK.SUBTITLE_BATCH_TIMEOUT_MS = 120000;
+  SK.sendSubtitleBatch = function sendSubtitleBatch(msg) {
+    const ms = SK._subtitleBatchTimeoutMs || SK.SUBTITLE_BATCH_TIMEOUT_MS;
+    let timer = null;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({
+        ok: false,
+        error: `subtitle batch timeout (${ms}ms)`,
+        errorCode: 'timeout',
+        errorParams: { ms },
+        timedOut: true,
+      }), ms);
+    });
+    return Promise.race([SK.safeSendMessage(msg), timeout]).finally(() => clearTimeout(timer));
+  };
+
+  // ─── 串流批次的看門狗逾時（網頁翻譯與 YouTube 字幕共用）──────────
+  // 串流批次從送出到結束分三個階段，各自「多久沒動靜就放棄、改走非串流重送」：
+  //   waiting  ：還沒收到背景的 STREAMING_FIRST_CHUNK。背景在送出 API 請求「之前」就會送這則
+  //              訊息（好讓其餘批次立刻並行送出），正常是幾毫秒內到；等不到代表背景沒在動
+  //   started  ：背景已開始、但還沒有任何一段由 API 產生的譯文。API 卡住時就停在這一段，
+  //              上限取短（8 秒）讓頁首 / 目前字幕不要空等。量測（lite 模型）首段回應
+  //              0.33–1.07 秒，8 秒留有餘裕。會先思考再輸出的模型首段本來就慢，背景會在
+  //              FIRST_CHUNK 帶 slowStart，這時沿用較長的上限，避免把正常的思考時間誤判成
+  //              卡住（誤判會中斷串流再重送一次，多花一次請求的費用）
+  //   streaming：已有 API 產生的譯文到達。之後段與段之間正常不到 1 秒，20 秒沒動靜視為卡死
+  // 快取直接回推的段落不算「API 產生的譯文」（背景帶 fromCache）。
+  // SK._streamIdleTimeoutMs / SK._streamStartTimeoutMs 是 regression spec 縮短逾時的覆寫點
+  // （前者蓋全部階段，後者只蓋 waiting / started）。
+  SK.STREAM_START_TIMEOUT_MS = 8000;
+  SK.STREAM_IDLE_TIMEOUT_MS = 20000;
+  SK.streamWatchdogMs = function streamWatchdogMs(stage, slowStart) {
+    if (SK._streamIdleTimeoutMs) return SK._streamIdleTimeoutMs;
+    if (stage === 'streaming') return SK.STREAM_IDLE_TIMEOUT_MS;
+    if (stage === 'started' && slowStart) return SK.STREAM_IDLE_TIMEOUT_MS;
+    return SK._streamStartTimeoutMs || SK.STREAM_START_TIMEOUT_MS;
   };
 
   // ─── 共用常數 ──────────────────────────────────────────
@@ -846,8 +962,22 @@ if (window.__shinkansen_loaded && !(window.__shinkansen_late_enable && window.__
   // Rescan 常數
   SK.RESCAN_DELAYS_MS = [1200, 3000];
 
-  // CJK 字元匹配 pattern（serialize 用）
+  // ─── CJK 字元類（單一資料源）─────────────────────────
+  // 各處用途不同、範圍刻意不同，不要互相替換：
+  //   SK.CJK_CHAR — 「CJK 排版字元」：漢字（含相容表意）+ CJK 標點 \u3000-\u303F + 全形 / 半形
+  //     字元區 \uFF00-\uFFEF。序列化層清「佔位符與 CJK 字元之間的多餘空白」用，標點與全形
+  //     字元旁的空白同樣要清，所以範圍最寬
+  //   SK.HAN_CLASS — 「漢字」：統一表意 \u4E00-\u9FFF + 擴充 A \u3400-\u4DBF。簡繁判定
+  //     與「漢字與拉丁字之間補空格」用，不含假名 / 諺文 / 標點
+  //   SK.EA_LETTER_CLASS — 「東亞文字」：漢字 + 平假名 / 片假名 \u3040-\u30FF + 諺文音節
+  //     \uAC00-\uD7AF。「這段字是不是 CJK 為主」的字數門檻判斷用（CJK 資訊密度高，門檻較低）
+  // 兩個 *_CLASS 是字元類「內容」（不含中括號），用 new RegExp('[' + … + ']') 組；
+  // 另有兩處刻意自成一格、未併入：
+  //   content-serialize.js _cjkLatinTailEndsCjk — 漢字 + 相容表意 + 半形片假名（譯文尾端判斷）
+  //   content-inject.js AD_CJK_EDGE_RE — 漢字 + 相容表意（與文件翻譯的術語對照裁剪規則同步）
   SK.CJK_CHAR = '[\\u3400-\\u9fff\\uf900-\\ufaff\\u3000-\\u303f\\uff00-\\uffef]';
+  SK.HAN_CLASS = '\\u3400-\\u4DBF\\u4E00-\\u9FFF';
+  SK.EA_LETTER_CLASS = SK.HAN_CLASS + '\\u3040-\\u30FF\\uAC00-\\uD7AF';
 
   // ─── locale-aware 字體 fallback ──────────────────────
   // 站點若 hardcode 單一 locale 字體(例 upmedia.mg 的 "Noto Serif TC" 開頭 stack)

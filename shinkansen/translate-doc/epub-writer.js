@@ -14,6 +14,7 @@
 
 import { resolveBlockFragment, buildAnnotationRegex, INLINE_TOKEN_SRC, pickBlockOutput, editedHtmlToPlain } from './block-output.js';
 import { tocLabelElements, tocLabelText, resolvePath, dirOf } from './epub-engine.js';
+import { docExtRegex } from './doc-kinds.js';
 
 const XML_SER = new XMLSerializer();
 const XML_DECL = '<?xml version="1.0" encoding="utf-8"?>\n';
@@ -759,6 +760,6 @@ export function isPrecompressedMediaPath(path) {
 
 /** 下載檔名：<原檔名>-shinkansen.epub（雙語版 -shinkansen-dual.epub，兩版可並存不互蓋） */
 export function translatedEpubFilename(originalName, { bilingual = false } = {}) {
-  const base = (originalName || 'book').replace(/\.epub$/i, '');
+  const base = (originalName || 'book').replace(docExtRegex(['epub']), '');
   return base + (bilingual ? '-shinkansen-dual.epub' : '-shinkansen.epub');
 }

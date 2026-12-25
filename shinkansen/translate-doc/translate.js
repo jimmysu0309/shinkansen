@@ -14,6 +14,7 @@
 //   - 失敗段落重試的 UI 與入口(reader.js retryAllFailed / index.js;送翻仍走本檔 translateDocument)
 
 import { TRANSLATABLE_TYPES } from './block-types.js';
+import { usageUrlScheme } from './doc-kinds.js';
 import { normalizeNameSeparators } from './epub-engine.js';
 import { getSettings } from '../lib/storage.js';
 import { detectOutputLangMismatch as detectDocBatchLangMismatch } from '../lib/system-instruction.js';
@@ -38,12 +39,8 @@ export const DOC_CHUNK_SIZE = 20;
 // 這裡攔到代表逐段 fallback 也翻錯，才標整批 failed。
 export { detectOutputLangMismatch as detectDocBatchLangMismatch } from '../lib/system-instruction.js';
 
-// 用量紀錄的網址 scheme：書籍式文件以 kind 當 scheme，PDF（kind 缺省）與未知維持 pdf。
-// 清單要與 index.js BOOK_DOC_KINDS 同步——漏掉的 kind 會被記成 pdf://（Word 檔曾記成 pdf://x.docx）
-const USAGE_SCHEME_KINDS = new Set(['epub', 'txt', 'md', 'html', 'subtitle', 'docx']);
-export function usageUrlScheme(kind) {
-  return USAGE_SCHEME_KINDS.has(kind) ? kind : 'pdf';
-}
+// 用量紀錄的網址 scheme：實作在 doc-kinds.js（由文件種類表導出，不再另列一份清單）
+export { usageUrlScheme };
 
 async function sha1Hex(text) {
   const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));

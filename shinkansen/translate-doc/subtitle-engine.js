@@ -31,20 +31,17 @@ import {
   DocFileParseError, HAS_LETTER_RE, normalizeEol, stripBom, decodeTextFile,
   assembleTextDoc, blockOutputText,
 } from './doc-file-engine.js';
+import { detectDocFormat, docExtRegex, docFormatLabel, docOutputMime } from './doc-kinds.js';
 
-export const SUBTITLE_FORMAT_LABELS = { srt: 'SRT', vtt: 'WebVTT', ass: 'ASS' };
+// 字幕格式（格式 id）；副檔名 / MIME / 顯示名稱 / 下載 MIME 的事實在 doc-kinds.js
+const SUBTITLE_FORMATS = ['srt', 'vtt', 'ass'];
+const SUBTITLE_EXT_RE = docExtRegex(SUBTITLE_FORMATS);
+export const SUBTITLE_FORMAT_LABELS = Object.fromEntries(SUBTITLE_FORMATS.map((id) => [id, docFormatLabel(id)]));
 
 // ─── 檔案類型偵測 ─────────────────────────────────────────
 /** @returns {'srt'|'vtt'|'ass'|null} */
 export function detectSubtitleFormat(file) {
-  const name = (file && file.name) || '';
-  if (/\.srt$/i.test(name)) return 'srt';
-  if (/\.vtt$/i.test(name)) return 'vtt';
-  if (/\.(ass|ssa)$/i.test(name)) return 'ass';
-  const type = (file && file.type) || '';
-  if (type === 'application/x-subrip') return 'srt';
-  if (type === 'text/vtt') return 'vtt';
-  return null;
+  return detectDocFormat(file, SUBTITLE_FORMATS);
 }
 
 // ─── 字幕文字 ⇄ 佔位符序列化（純函式，unit 可測）──────────
@@ -390,7 +387,7 @@ export function buildTranslatedSubtitleText(doc, dedupe = null, { bilingual = fa
  */
 export function translatedSubtitleFilename(originalName, format, { bilingual = false, targetLanguage = 'zh-TW' } = {}) {
   const name = originalName || 'subtitle';
-  const m = name.match(/\.(srt|vtt|ass|ssa)$/i);
+  const m = name.match(SUBTITLE_EXT_RE);
   const ext = m ? m[0] : `.${format || 'srt'}`;
   const base = m ? name.slice(0, -m[0].length) : name;
   const lang = (String(targetLanguage || 'zh').split(/[-_]/)[0] || 'zh').toLowerCase();
@@ -398,7 +395,7 @@ export function translatedSubtitleFilename(originalName, format, { bilingual = f
 }
 
 export function subtitleMimeType(format) {
-  return format === 'vtt' ? 'text/vtt' : 'text/plain';
+  return docOutputMime(format);
 }
 
 // ─── 字幕專用翻譯提示 ─────────────────────────────────────

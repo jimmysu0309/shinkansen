@@ -25,6 +25,7 @@
 
 import { collectChapterBlocks, getSerializerSK, EPUB_LIMITS, HAS_LETTER_RE, unzipWithLimit } from './epub-engine.js';
 import { resolveBlockFragment } from './block-output.js';
+import { detectDocFormat, docExtRegex, docFormat } from './doc-kinds.js';
 
 export class DocxParseError extends Error {
   constructor(code, message) {
@@ -37,12 +38,12 @@ export class DocxParseError extends Error {
 }
 
 // ─── 偵測 / preflight ─────────────────────────────────────
-const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+// 副檔名 / MIME 的事實在 doc-kinds.js
+const DOCX_EXT_RE = docExtRegex(['docx']);
+const DOCX_MIME = docFormat('docx').mimes[0];
 
 export function detectDocxFile(file) {
-  const name = (file && file.name) || '';
-  if (/\.docx$/i.test(name)) return true;
-  return ((file && file.type) || '') === DOCX_MIME;
+  return detectDocFormat(file, ['docx']) === 'docx';
 }
 
 export function preflightDocxFile(file) {
@@ -786,7 +787,7 @@ export async function parseDocxFile(file, onProgress = () => {}, opts = {}) {
     return ch;
   };
 
-  const filenameBase = (file.name || 'document').replace(/\.docx$/i, '');
+  const filenameBase = (file.name || 'document').replace(DOCX_EXT_RE, '');
   // collectChapterBlocks 對整個 part 的 htmlDoc 跑一次（blocks 與 paraEls
   // 同為 DOM 順序），再依 heading 分配到章節
   const partKindOrder = ['body', 'headers', 'notes', 'comments'];
@@ -1157,7 +1158,7 @@ function childRpr(el, inherited, para) {
 
 // ─── 下載檔名 ─────────────────────────────────────────────
 export function translatedDocxFilename(originalName, { bilingual = false } = {}) {
-  const base = (originalName || 'document').replace(/\.docx$/i, '');
+  const base = (originalName || 'document').replace(DOCX_EXT_RE, '');
   return `${base}-shinkansen${bilingual ? '-dual' : ''}.docx`;
 }
 

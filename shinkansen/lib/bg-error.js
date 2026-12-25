@@ -18,3 +18,26 @@ export function codedError(code, params, message) {
   err.skParams = params || null;
   return err;
 }
+
+/**
+ * 判斷 API 回報的失敗是不是「認證類」：金鑰填錯、被停用、沒有權限。這類錯誤重送幾次都一樣，
+ * UI 端（例如字幕翻譯一個視窗的其餘批次）拿到後不必再送。
+ * 只看結構化欄位（HTTP 狀態、API 的 error.status、error.details[].reason），不比對訊息文字。
+ * 訊息本身照舊原樣傳遞（API 原文是 ground truth），這裡只多帶一個旗標。
+ * @param {number|undefined} status HTTP 狀態
+ * @param {object|null} bodyJson 解析後的回應（含 error 欄位）
+ */
+export function isAuthFailure(status, bodyJson) {
+  if (status === 401 || status === 403) return true;
+  const apiErr = bodyJson?.error;
+  if (!apiErr || typeof apiErr !== 'object') return false;
+  if (apiErr.status === 'UNAUTHENTICATED' || apiErr.status === 'PERMISSION_DENIED') return true;
+  const details = Array.isArray(apiErr.details) ? apiErr.details : [];
+  return details.some((d) => d && (d.reason === 'API_KEY_INVALID' || d.reason === 'API_KEY_SERVICE_BLOCKED'));
+}
+
+/** 認證類失敗就在 err 上掛 skPersistent（background errorFields 轉成 errorPersistent 帶給 UI 端）。 */
+export function markIfAuthFailure(err, status, bodyJson) {
+  if (err && isAuthFailure(status, bodyJson)) err.skPersistent = true;
+  return err;
+}

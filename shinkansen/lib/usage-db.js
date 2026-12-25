@@ -107,6 +107,69 @@ export async function logTranslation(record) {
   });
 }
 
+// ─── 合併寫入（upsert）共用流程 ─────────────────────────────
+// 三支 upsert（YouTube / Drive / X 字幕、Google 翻譯、網頁翻譯）是同一段流程：用 timestamp 索引
+// 反向掃 mergeWindowMs 視窗內的紀錄（lowerBound 確保只走視窗內，不整表掃），找到第一筆
+// matches(v) 的就把 sumFields 逐欄累加進去、timestamp 更新成最新；視窗內沒有相符的就新建。
+// 三支只差「合併鍵（matches）」「累加哪些欄位（sumFields）」「標題 / 網址怎麼取（mergeExtras）」
+// 與「零用量時要不要新建（skipEmptyAdd）」。新增計費欄位只要改下面的欄位清單。
+//
+// token 類引擎（Gemini / 自訂 Provider）累加的欄位
+const TOKEN_USAGE_SUM_FIELDS = [
+  'inputTokens', 'outputTokens', 'cachedTokens', 'billedInputTokens', 'billedCostUSD',
+  'segments', 'cacheHits', 'durationMs',
+];
+// Google 翻譯以字元計、費用恆為 0，不累加 token / 費用欄位
+const GOOGLE_USAGE_SUM_FIELDS = ['chars', 'segments', 'cacheHits', 'durationMs'];
+
+/**
+ * @param {Object} record 要寫入的紀錄
+ * @param {number} mergeWindowMs 合併視窗
+ * @param {Object} opts
+ * @param {(v: Object) => boolean} opts.matches 視窗內的既有紀錄 v 是否與 record 同一合併鍵
+ * @param {string[]} opts.sumFields 逐欄累加的欄位
+ * @param {(v: Object) => Object} opts.mergeExtras 合併時額外覆寫的欄位（title / url 的取法）
+ * @param {boolean} [opts.skipEmptyAdd] true = 視窗內沒有可合併的紀錄、且 record 是零用量時不新建（回 null）
+ * @returns {Promise<number|null>} 被寫入 / 更新的紀錄 id
+ */
+async function upsertWithinWindow(record, mergeWindowMs, { matches, sumFields, mergeExtras, skipEmptyAdd = false }) {
+  const now = record.timestamp || Date.now();
+  const db = await getDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    resolve = settleOnTxComplete(tx, resolve, reject, true);
+    const store = tx.objectStore(STORE_NAME);
+    const index = store.index('timestamp');
+    const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
+    const req = index.openCursor(range, 'prev');
+    req.onsuccess = (e) => {
+      const cursor = e.target.result;
+      if (cursor) {
+        const v = cursor.value;
+        if (matches(v)) {
+          const merged = { ...v };
+          for (const f of sumFields) merged[f] = (v[f] || 0) + (record[f] || 0);
+          merged.timestamp = now;
+          Object.assign(merged, mergeExtras(v));
+          const putReq = cursor.update(stamp(merged));
+          putReq.onsuccess = () => resolve(v.id);
+          putReq.onerror = () => reject(putReq.error);
+          return;
+        }
+        cursor.continue();
+      } else if (skipEmptyAdd && shouldSkipUsageRecord(record)) {
+        resolve(null);
+      } else {
+        // 視窗內無相符紀錄 → 新建
+        const addReq = store.add(stamp(record));
+        addReq.onsuccess = () => resolve(addReq.result);
+        addReq.onerror = () => reject(addReq.error);
+      }
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 /**
  * v1.4.18: 合併同一支 YouTube 影片的用量紀錄。
  * 規則：若 (videoId + model) 在 mergeWindowMs 內已有紀錄 → 累加 tokens/segments/
@@ -127,52 +190,12 @@ export async function upsertYouTubeUsage(record, mergeWindowMs = 3600000) {
     // 缺 key 欄位就 fallback 到一般 add，避免誤合併
     return logTranslation(record);
   }
-  const now = record.timestamp || Date.now();
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject, true);
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('timestamp');
-    // 用 timestamp 索引反向掃視窗內的紀錄，找首個 videoId+model 相符者。
-    // lowerBound 確保只走視窗內，避免整表掃描。
-    const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
-    const req = index.openCursor(range, 'prev');
-    req.onsuccess = (e) => {
-      const cursor = e.target.result;
-      if (cursor) {
-        const v = cursor.value;
-        // v2.0.78：合併鍵含 source——Drive 字幕（source='drive-subtitle'）同走此 upsert，
-        // 與 YouTube 紀錄不互相合併（理論上 videoId 空間也不重疊，雙保險）
-        if (v.source === record.source && v.videoId === videoId && v.model === model) {
-          const merged = {
-            ...v,
-            inputTokens:       (v.inputTokens       || 0) + (record.inputTokens       || 0),
-            outputTokens:      (v.outputTokens      || 0) + (record.outputTokens      || 0),
-            cachedTokens:      (v.cachedTokens      || 0) + (record.cachedTokens      || 0),
-            billedInputTokens: (v.billedInputTokens || 0) + (record.billedInputTokens || 0),
-            billedCostUSD:     (v.billedCostUSD     || 0) + (record.billedCostUSD     || 0),
-            segments:          (v.segments          || 0) + (record.segments          || 0),
-            cacheHits:         (v.cacheHits         || 0) + (record.cacheHits         || 0),
-            durationMs:        (v.durationMs        || 0) + (record.durationMs        || 0),
-            timestamp:         now,
-            title:             record.title || v.title,
-            url:               record.url   || v.url,
-          };
-          const putReq = cursor.update(stamp(merged));
-          putReq.onsuccess = () => resolve(v.id);
-          putReq.onerror = () => reject(putReq.error);
-          return;
-        }
-        cursor.continue();
-      } else {
-        // 視窗內無相符紀錄 → 新建
-        const addReq = store.add(stamp(record));
-        addReq.onsuccess = () => resolve(addReq.result);
-        addReq.onerror = () => reject(addReq.error);
-      }
-    };
-    req.onerror = () => reject(req.error);
+  return upsertWithinWindow(record, mergeWindowMs, {
+    // v2.0.78：合併鍵含 source——Drive 字幕（source='drive-subtitle'）同走此 upsert，
+    // 與 YouTube 紀錄不互相合併（理論上 videoId 空間也不重疊，雙保險）
+    matches: (v) => v.source === record.source && v.videoId === videoId && v.model === model,
+    sumFields: TOKEN_USAGE_SUM_FIELDS,
+    mergeExtras: (v) => ({ title: record.title || v.title, url: record.url || v.url }),
   });
 }
 
@@ -180,7 +203,7 @@ export async function upsertYouTubeUsage(record, mergeWindowMs = 3600000) {
  * v1.5.7: 合併同一篇 URL 的 Google Translate 用量紀錄。
  * 翻譯一篇文章常分 5–20 批送出，每批 1 個 URL；如果照 logTranslation 寫，會在用量
  * 紀錄表炸出十幾筆同 URL/同分鐘的 Google MT entry，無法閱讀。改用「(url + 'google',
- * 1 小時視窗)」合併成一筆——同一頁短時間多次按翻譯也會合併，跨頁與超過視窗會拆。
+ * 視窗內)」合併成一筆——同一頁短時間多次按翻譯也會合併，跨頁與超過視窗會拆。
  *
  * 對齊 v1.4.18 upsertYouTubeUsage 設計，但合併鍵從 videoId+model 換成
  * url+engine（model 永遠 'google-translate'，不需要再判 model 變化）。
@@ -196,43 +219,11 @@ export async function upsertGoogleUsage(record, mergeWindowMs = 180000) {
   if (!url || record?.engine !== 'google') {
     return logTranslation(record);
   }
-  const now = record.timestamp || Date.now();
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject, true);
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('timestamp');
-    const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
-    const req = index.openCursor(range, 'prev');
-    req.onsuccess = (e) => {
-      const cursor = e.target.result;
-      if (cursor) {
-        const v = cursor.value;
-        if (v.engine === 'google' && v.url === url) {
-          const merged = {
-            ...v,
-            chars:     (v.chars     || 0) + (record.chars     || 0),
-            segments:  (v.segments  || 0) + (record.segments  || 0),
-            cacheHits: (v.cacheHits || 0) + (record.cacheHits || 0),
-            durationMs:(v.durationMs|| 0) + (record.durationMs|| 0),
-            timestamp: now,
-            // title 用最新非空的（首批可能拿到 title，後續批次來自同 URL 也保留）
-            title:     record.title || v.title || '',
-          };
-          const putReq = cursor.update(stamp(merged));
-          putReq.onsuccess = () => resolve(v.id);
-          putReq.onerror = () => reject(putReq.error);
-          return;
-        }
-        cursor.continue();
-      } else {
-        const addReq = store.add(stamp(record));
-        addReq.onsuccess = () => resolve(addReq.result);
-        addReq.onerror = () => reject(addReq.error);
-      }
-    };
-    req.onerror = () => reject(req.error);
+  return upsertWithinWindow(record, mergeWindowMs, {
+    matches: (v) => v.engine === 'google' && v.url === url,
+    sumFields: GOOGLE_USAGE_SUM_FIELDS,
+    // title 用最新非空的（首批可能拿到 title，後續批次來自同 URL 也保留）
+    mergeExtras: (v) => ({ title: record.title || v.title || '' }),
   });
 }
 
@@ -258,49 +249,12 @@ export async function upsertPageUsage(record, mergeWindowMs = 180000) {
   if (!url || !engine || !model) {
     return shouldSkipUsageRecord(record) ? null : logTranslation(record);
   }
-  const now = record.timestamp || Date.now();
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    resolve = settleOnTxComplete(tx, resolve, reject, true);
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('timestamp');
-    const range = IDBKeyRange.lowerBound(now - mergeWindowMs);
-    const req = index.openCursor(range, 'prev');
-    req.onsuccess = (e) => {
-      const cursor = e.target.result;
-      if (cursor) {
-        const v = cursor.value;
-        // 只合併同型網頁紀錄：字幕（source 有值）/ Google（engine 不同）不會撞到
-        if (!v.source && v.url === url && v.engine === engine && v.model === model) {
-          const merged = {
-            ...v,
-            inputTokens:       (v.inputTokens       || 0) + (record.inputTokens       || 0),
-            outputTokens:      (v.outputTokens      || 0) + (record.outputTokens      || 0),
-            cachedTokens:      (v.cachedTokens      || 0) + (record.cachedTokens      || 0),
-            billedInputTokens: (v.billedInputTokens || 0) + (record.billedInputTokens || 0),
-            billedCostUSD:     (v.billedCostUSD     || 0) + (record.billedCostUSD     || 0),
-            segments:          (v.segments          || 0) + (record.segments          || 0),
-            cacheHits:         (v.cacheHits         || 0) + (record.cacheHits         || 0),
-            durationMs:        (v.durationMs        || 0) + (record.durationMs        || 0),
-            timestamp:         now,
-            title:             record.title || v.title || '',
-          };
-          const putReq = cursor.update(stamp(merged));
-          putReq.onsuccess = () => resolve(v.id);
-          putReq.onerror = () => reject(putReq.error);
-          return;
-        }
-        cursor.continue();
-      } else if (shouldSkipUsageRecord(record)) {
-        resolve(null);
-      } else {
-        const addReq = store.add(stamp(record));
-        addReq.onsuccess = () => resolve(addReq.result);
-        addReq.onerror = () => reject(addReq.error);
-      }
-    };
-    req.onerror = () => reject(req.error);
+  return upsertWithinWindow(record, mergeWindowMs, {
+    // 只合併同型網頁紀錄：字幕（source 有值）/ Google（engine 不同）不會撞到
+    matches: (v) => !v.source && v.url === url && v.engine === engine && v.model === model,
+    sumFields: TOKEN_USAGE_SUM_FIELDS,
+    mergeExtras: (v) => ({ title: record.title || v.title || '' }),
+    skipEmptyAdd: true,
   });
 }
 

@@ -505,9 +505,12 @@
   SK.ensureCJKSlotSpacing = function ensureCJKSlotSpacing(s) {
     if (!targetUsesCjkLatinSpacing()) return s;
     return s
-      .replace(/([一-鿿㐀-䶿])(⟦\*?\d+⟧)/g, '$1 $2')
-      .replace(/(⟦[/*]\d+⟧)([一-鿿㐀-䶿])/g, '$1 $2');
+      .replace(_HAN_BEFORE_SLOT_RE, '$1 $2')
+      .replace(_HAN_AFTER_SLOT_RE, '$1 $2');
   };
+  // 漢字範圍見 content-ns.js SK.HAN_CLASS（String.replace 每次呼叫會重設 g regex 的 lastIndex，可共用）
+  const _HAN_BEFORE_SLOT_RE = new RegExp('([' + SK.HAN_CLASS + '])(⟦\\*?\\d+⟧)', 'g');
+  const _HAN_AFTER_SLOT_RE = new RegExp('(⟦[/*]\\d+⟧)([' + SK.HAN_CLASS + '])', 'g');
 
   // 「漢字與拉丁字之間補空格」是中文排版慣例，只對中文 target 做。日文 / 韓文譯文同樣含漢字，
   // 不 gate 的話同一句內「漢字結尾補、假名結尾不補」，空格時有時無
@@ -1069,6 +1072,8 @@
   //   deserialize 後 visual = 「轉播權https://...」(無 space)
   // 修法:append slot element 進 frag 之前,查 frag tail 結尾若 CJK + 此 slot 整段
   // textContent 開頭是 Latin,給 tail 補一個 space。
+  // 範圍刻意自成一格（漢字 \u3400-\u9FFF + 相容表意 \uF900-\uFAFF + 半形片假名 \uFF66-\uFF9F），
+  // 與 SK.HAN_CLASS / SK.EA_LETTER_CLASS 都不同，見 content-ns.js 的 CJK 字元類說明
   function _cjkLatinTailEndsCjk(textValue) {
     return /[㐀-鿿豈-﫿ｦ-ﾟ]$/.test(textValue || '');
   }

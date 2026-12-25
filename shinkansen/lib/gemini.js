@@ -6,7 +6,7 @@ import { debugLog } from './logger.js';
 // v1.5.7: DELIMITER / packChunks / buildEffectiveSystemInstruction 抽到共用模組，
 // 與 lib/openai-compat.js 共用同一份「翻譯 batch 構建」邏輯。
 import { DELIMITER, SEP_RE, MARKER_COMPACT, packChunks, buildEffectiveSystemInstruction, isValidGlossaryEntry, detectOutputLangMismatch, realignByMarkers } from './system-instruction.js';
-import { codedError } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
+import { codedError, markIfAuthFailure } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
 // 2026-09-12 批次 6（§5.1）：fetchWithRetry / 逐段 fallback + realign / JSON 剝殼 / 空輸出 finishReason
 // 訊息表 / 分批外層全部收斂到 lib/llm-common.js，與 lib/openai-compat.js 共用單一實作。
 // 本檔只剩 Gemini 專屬：request body 組裝、回應形狀（candidates / usageMetadata）抽取、429 配額維度分類。
@@ -227,9 +227,109 @@ function geminiStreamApiError(status, bodyJson, rawText = '') {
     if (apiMsg) return new Error(apiMsg);
     return codedError('http429', { dim: cls.dimension || 'unknown' }, `HTTP 429(${cls.dimension || '未知維度'})`);
   }
-  if (apiMsg) return new Error(apiMsg);
+  if (apiMsg) return markIfAuthFailure(new Error(apiMsg), status, bodyJson);
   const preview = String(rawText || '').slice(0, 200);
-  return new Error(`Gemini API HTTP ${status ?? 'error'}${preview ? ': ' + preview : ''}`);
+  return markIfAuthFailure(new Error(`Gemini API HTTP ${status ?? 'error'}${preview ? ': ' + preview : ''}`), status, bodyJson);
+}
+
+// ─── 請求組裝（五條路徑共用：翻譯 / 串流翻譯 / 術語表 / 譯名掃描 / 摘要）───────────────
+// 原本每條路徑各自組一份 body 與 URL，欄位規則（temperature / topP / topK 的模型 gating、
+// thinkingConfig、safetySettings、service_tier）改一次要改五處。收斂後各路徑只給「自己的值」。
+
+/**
+ * Gemini REST endpoint。API key 一律走 x-goog-api-key header，不放 URL（URL 會被 proxy log、
+ * 錯誤訊息、debug log 記下來）。
+ * @param {string} model
+ * @param {'generateContent'|'streamGenerateContent?alt=sse'} [method]
+ */
+function geminiEndpoint(model, method = 'generateContent') {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${method}`;
+}
+
+/**
+ * 組 generateContent / streamGenerateContent 的 request body。
+ *   - temperature 依模型 gating（淘汰取樣參數的模型不送，見 buildTemperatureField）
+ *   - Gemini 3 不送 topP / topK（見 buildSamplingFields）
+ *   - thinkingConfig 依模型選合法範圍內最省的等級（Pro 無法完全關閉 thinking；等級不保證
+ *     thoughts=0，計費仍含思考 token，見 pickThinkingConfig / parseGeminiUsage）
+ *   - safetySettings 四類一律 BLOCK_NONE（翻譯的是使用者正在看的內容，不由模型再過濾一次）
+ *   - service_tier：只有使用者明確選 flex / standard / priority 才送；'DEFAULT' 或空值完全不送
+ *     此欄位，避免舊模型拒絕。REST 欄位名用 snake_case、值用小寫
+ */
+function buildGeminiRequestBody({ model, userText, systemText, temperature, topP, topK, maxOutputTokens, serviceTier }) {
+  const body = {
+    contents: [{ role: 'user', parts: [{ text: userText }] }],
+    systemInstruction: { parts: [{ text: systemText }] },
+    generationConfig: {
+      ...buildTemperatureField(model, temperature),
+      ...buildSamplingFields(model, { topP, topK }),
+      maxOutputTokens,
+      thinkingConfig: pickThinkingConfig(model),
+    },
+    safetySettings: [
+      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+    ],
+  };
+  if (serviceTier && serviceTier !== 'DEFAULT') {
+    body.service_tier = serviceTier.toLowerCase(); // "flex" / "standard" / "priority"
+  }
+  return body;
+}
+
+/**
+ * best-effort 單次請求骨架（術語表 / 譯名掃描 / 摘要三條抽取類路徑共用）：直接 fetch +
+ * AbortController，不走 fetchWithRetry——要嘛一次成功、要嘛放棄，不值得重試燒時間，且必須在
+ * 有限時間內回應。任何失敗都不丟錯，回 { ok: false, usage, _diag } 交呼叫端降級。
+ *
+ * 逾時計時涵蓋到 body 讀完（json 讀完才清 timer）：body 中途吊住時 timer 到點 abort，
+ * resp.json() reject 走 parse 失敗那條回空結果，不會無限 pending。
+ *
+ * @param {object} args
+ * @param {string} args.category debug log 分類（'glossary' / 'scan' / 'summary'）
+ * @param {string} args.label log 訊息主詞（例 'glossary extraction' → 'glossary extraction failed (API)'）
+ * @param {string} args.parseFailLabel body 不是 JSON 時的 log 訊息
+ * @param {number} args.t0 呼叫端記的起始時間（elapsed 從送出請求前的 log 起算）
+ * @returns {Promise<{ok: true, json: object, usage: object, ms: number} | {ok: false, usage: object, _diag: string}>}
+ */
+async function geminiBestEffortRequest({ model, apiKey, body, serviceTier, fetchTimeoutMs, category, label, parseFailLabel, t0 }) {
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), fetchTimeoutMs);
+  let resp;
+  try {
+    resp = await fetch(geminiEndpoint(model), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(abortTimer);
+    const reason = err.name === 'AbortError' ? `fetch timeout (${fetchTimeoutMs}ms)` : 'network error';
+    await debugLog('error', category, `${label} failed (${reason})`, { error: err.message, elapsed: Date.now() - t0 });
+    return { ok: false, usage: emptyUsage(), _diag: `${reason}: ${err.message}` };
+  }
+  let json;
+  try {
+    json = await resp.json();
+  } catch (parseErr) {
+    await debugLog('error', category, parseFailLabel, { status: resp.status, error: parseErr.message });
+    return { ok: false, usage: emptyUsage(), _diag: `resp.json() failed: ${parseErr.message}` };
+  } finally {
+    clearTimeout(abortTimer);
+  }
+  const ms = Date.now() - t0;
+  // outputTokens 計入 thoughtsTokenCount（見 parseGeminiUsage）；API 回錯誤時已計費的 token 也照回
+  const usage = markTierDowngrade(parseGeminiUsage(json?.usageMetadata), serviceTier, json?.usageMetadata, resp);
+  if (!resp.ok) {
+    const errMsg = json?.error?.message || `HTTP ${resp.status}`;
+    await debugLog('error', category, `${label} failed (API)`, { status: resp.status, error: errMsg, elapsed: ms });
+    // _diag 供 content.js 顯示，方便從頁面 console 看到錯誤原因
+    return { ok: false, usage, _diag: `API error ${resp.status}: ${errMsg}` };
+  }
+  return { ok: true, json, usage, ms };
 }
 
 /**
@@ -269,78 +369,22 @@ export async function extractGlossary(compressedText, settings) {
   // v0.72: 保底至少 4096，作為額外防線。
   const glossaryMaxOutput = Math.max(maxOutputTokens || 0, 4096);
 
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: compressedText }] }],
-    systemInstruction: { parts: [{ text: glossaryPrompt }] },
-    generationConfig: {
-      // v2.0.64:temperature 依模型 gating(3.6+/3.5-flash-lite 淘汰,見 buildTemperatureField)。
-      ...buildTemperatureField(model, glossaryTemperature),
-      // v1.10.18:Gemini 3 不送 topP/topK(見 buildSamplingFields)。
-      ...buildSamplingFields(model, { topP, topK }),
-      maxOutputTokens: glossaryMaxOutput,
-      // v1.6.12:Pro 系列用 thinkingLevel='low'(無法完全關閉 thinking),Flash 系列
-      // 用 'minimal'(合法最省)。注意 minimal 不保證 thoughts=0,計費仍含思考 token,
-      // 見 pickThinkingConfig / parseGeminiUsage 註解。
-      thinkingConfig: pickThinkingConfig(model),
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-    ],
-  };
-
-  if (serviceTier && serviceTier !== 'DEFAULT') {
-    body.service_tier = serviceTier.toLowerCase();
-  }
-
-  // API key 走 x-goog-api-key header,不放 URL(見 fetchWithRetry 註解)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const body = buildGeminiRequestBody({
+    model, userText: compressedText, systemText: glossaryPrompt,
+    temperature: glossaryTemperature, topP, topK,
+    maxOutputTokens: glossaryMaxOutput, serviceTier,
+  });
 
   await debugLog('info', 'glossary', 'glossary extraction request', { model, chars: compressedText.length, fetchTimeoutMs, maxOutputTokens: glossaryMaxOutput, settingsMaxOutput: maxOutputTokens });
 
   const t0 = Date.now();
-
-  // v0.70: 直接 fetch + AbortController，不走 fetchWithRetry。
-  // 術語表是 best-effort：要嘛一次成功，要嘛放棄。不值得 retry 燒時間。
-  const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), fetchTimeoutMs);
-  let resp;
-  try {
-    resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(abortTimer);
-    const reason = err.name === 'AbortError' ? `fetch timeout (${fetchTimeoutMs}ms)` : 'network error';
-    await debugLog('error', 'glossary', `glossary extraction failed (${reason})`, { error: err.message, elapsed: Date.now() - t0 });
-    return { glossary: [], usage: emptyUsage(), _diag: `${reason}: ${err.message}` };
-  }
-  // v1.10.46(批次 2-2):json 讀完才清 timer——body 中途吊住時 timer 到點 abort,
-  // resp.json() reject 走下方 catch 回 best-effort 空結果,不再無限 pending
-  let json;
-  try {
-    json = await resp.json();
-  } catch (parseErr) {
-    await debugLog('error', 'glossary', 'glossary response body parse failed', { status: resp.status, error: parseErr.message });
-    return { glossary: [], usage: emptyUsage(), _diag: `resp.json() failed: ${parseErr.message}` };
-  } finally {
-    clearTimeout(abortTimer);
-  }
-  const ms = Date.now() - t0;
-  // v1.10.18:outputTokens 計入 thoughtsTokenCount（見 parseGeminiUsage)。
-  const usage = markTierDowngrade(parseGeminiUsage(json?.usageMetadata), serviceTier, json?.usageMetadata, resp);
-
-  if (!resp.ok) {
-    const errMsg = json?.error?.message || `HTTP ${resp.status}`;
-    await debugLog('error', 'glossary', 'glossary extraction failed (API)', { status: resp.status, error: errMsg, elapsed: ms });
-    // v0.70: 回傳 _diag 供 content.js 顯示，方便從頁面 console 看到錯誤原因
-    return { glossary: [], usage, _diag: `API error ${resp.status}: ${errMsg}` };
-  }
+  // v0.70: best-effort 單次請求，不走 fetchWithRetry（見 geminiBestEffortRequest）
+  const r = await geminiBestEffortRequest({
+    model, apiKey, body, serviceTier, fetchTimeoutMs, t0,
+    category: 'glossary', label: 'glossary extraction', parseFailLabel: 'glossary response body parse failed',
+  });
+  if (!r.ok) return { glossary: [], usage: r.usage, _diag: r._diag };
+  const { json, usage, ms } = r;
 
   const rawText = candidateText(json?.candidates?.[0]);
   const finishReason = json?.candidates?.[0]?.finishReason || 'unknown';
@@ -406,10 +450,9 @@ const SCAN_RENDERINGS_PROMPT = `You are given proper-noun terms from a source-la
  * @returns {Promise<{ renderings: Array<{term:string, renderings:string[]}>, usage, _diag?: string }>}
  */
 export async function extractTermRenderings(items, settings) {
-  const zeroUsage = emptyUsage();
   const { apiKey, geminiConfig, glossary: glossaryConfig } = settings;
   if (!Array.isArray(items) || items.length === 0) {
-    return { renderings: [], usage: zeroUsage };
+    return { renderings: [], usage: emptyUsage() };
   }
   const model = (glossaryConfig?.model || '').trim() || geminiConfig.model;
   const fetchTimeoutMs = glossaryConfig?.fetchTimeoutMs ?? 20_000;
@@ -421,59 +464,22 @@ export async function extractTermRenderings(items, settings) {
   }
   const userText = parts.join('\n');
 
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: userText }] }],
-    systemInstruction: { parts: [{ text: SCAN_RENDERINGS_PROMPT }] },
-    generationConfig: {
-      ...buildTemperatureField(model, glossaryConfig?.temperature ?? 1.0),
-      ...buildSamplingFields(model, { topP: geminiConfig.topP, topK: geminiConfig.topK }),
-      maxOutputTokens: Math.max(geminiConfig.maxOutputTokens || 0, 4096),
-      thinkingConfig: pickThinkingConfig(model),
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-    ],
-  };
-  if (geminiConfig.serviceTier && geminiConfig.serviceTier !== 'DEFAULT') {
-    body.service_tier = geminiConfig.serviceTier.toLowerCase();
-  }
+  const body = buildGeminiRequestBody({
+    model, userText, systemText: SCAN_RENDERINGS_PROMPT,
+    temperature: glossaryConfig?.temperature ?? 1.0,
+    topP: geminiConfig.topP, topK: geminiConfig.topK,
+    maxOutputTokens: Math.max(geminiConfig.maxOutputTokens || 0, 4096),
+    serviceTier: geminiConfig.serviceTier,
+  });
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   await debugLog('info', 'scan', 'term renderings request', { model, terms: items.length, chars: userText.length });
   const t0 = Date.now();
-  const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), fetchTimeoutMs);
-  let resp;
-  try {
-    resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(abortTimer);
-    const reason = err.name === 'AbortError' ? `fetch timeout (${fetchTimeoutMs}ms)` : 'network error';
-    await debugLog('error', 'scan', `term renderings failed (${reason})`, { error: err.message, elapsed: Date.now() - t0 });
-    return { renderings: [], usage: zeroUsage, _diag: `${reason}: ${err.message}` };
-  }
-  let json;
-  try {
-    json = await resp.json();
-  } catch (parseErr) {
-    return { renderings: [], usage: zeroUsage, _diag: `resp.json() failed: ${parseErr.message}` };
-  } finally {
-    clearTimeout(abortTimer);
-  }
-  const usage = markTierDowngrade(parseGeminiUsage(json?.usageMetadata), geminiConfig.serviceTier, json?.usageMetadata, resp);
-  if (!resp.ok) {
-    const errMsg = json?.error?.message || `HTTP ${resp.status}`;
-    await debugLog('error', 'scan', 'term renderings failed (API)', { status: resp.status, error: errMsg });
-    return { renderings: [], usage, _diag: `API error ${resp.status}: ${errMsg}` };
-  }
+  const r = await geminiBestEffortRequest({
+    model, apiKey, body, serviceTier: geminiConfig.serviceTier, fetchTimeoutMs, t0,
+    category: 'scan', label: 'term renderings', parseFailLabel: 'term renderings body parse failed',
+  });
+  if (!r.ok) return { renderings: [], usage: r.usage, _diag: r._diag };
+  const { json, usage } = r;
   const rawText = candidateText(json?.candidates?.[0]);
   const parsedJson = parseLlmJson(rawText);
   if (!parsedJson.ok) {
@@ -509,10 +515,9 @@ export async function extractTermRenderings(items, settings) {
  * @returns {Promise<{ summary: string, usage: { inputTokens:number, outputTokens:number, cachedTokens:number }, _diag?: string }>}
  */
 export async function summarizeArticle({ text, targetLangLabel, apiKey, model, serviceTier, fetchTimeoutMs = 15_000 }) {
-  const zeroUsage = emptyUsage();
   const clean = (text || '').trim();
   if (!clean || !apiKey || !model) {
-    return { summary: '', usage: zeroUsage, _diag: 'missing text/apiKey/model' };
+    return { summary: '', usage: emptyUsage(), _diag: 'missing text/apiKey/model' };
   }
   const input = clean.length > MAX_SUMMARY_INPUT_CHARS ? clean.slice(0, MAX_SUMMARY_INPUT_CHARS) : clean;
   const lang = (targetLangLabel || '').trim() || 'the same language as the article';
@@ -523,66 +528,22 @@ export async function summarizeArticle({ text, targetLangLabel, apiKey, model, s
     `Capture the article's main point and key takeaways. ` +
     `Output ONLY the summary as a single plain-text paragraph — no preamble, no title, no markdown, no bullet points, no surrounding quotation marks.`;
 
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: input }] }],
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-    generationConfig: {
-      ...buildTemperatureField(model, 1.0),
-      // Gemini 3 不送 topP/topK(見 buildSamplingFields)。
-      ...buildSamplingFields(model),
-      maxOutputTokens: 1024,
-      thinkingConfig: pickThinkingConfig(model),
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-    ],
-  };
-  if (serviceTier && serviceTier !== 'DEFAULT') {
-    body.service_tier = serviceTier.toLowerCase();
-  }
-
-  // API key 走 x-goog-api-key header,不放 URL(見 fetchWithRetry 註解)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  // 摘要固定 temperature 1.0、輸出上限 1024；不帶 topP / topK
+  const body = buildGeminiRequestBody({
+    model, userText: input, systemText: systemInstruction,
+    temperature: 1.0, maxOutputTokens: 1024, serviceTier,
+  });
 
   await debugLog('info', 'summary', 'instapaper summary request', { model, chars: input.length, targetLang: lang });
 
   const t0 = Date.now();
-  // best-effort:直接 fetch + AbortController,不重試(對齊 extractGlossary)。
-  const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), fetchTimeoutMs);
-  let resp;
-  try {
-    resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    clearTimeout(abortTimer);
-    const reason = err.name === 'AbortError' ? `fetch timeout (${fetchTimeoutMs}ms)` : 'network error';
-    await debugLog('error', 'summary', `instapaper summary failed (${reason})`, { error: err.message, elapsed: Date.now() - t0 });
-    return { summary: '', usage: zeroUsage, _diag: `${reason}: ${err.message}` };
-  }
-  let json;
-  try {
-    json = await resp.json();
-  } catch (parseErr) {
-    await debugLog('error', 'summary', 'instapaper summary body parse failed', { status: resp.status, error: parseErr.message });
-    return { summary: '', usage: zeroUsage, _diag: `resp.json() failed: ${parseErr.message}` };
-  } finally {
-    clearTimeout(abortTimer);
-  }
-
-  const usage = markTierDowngrade(parseGeminiUsage(json?.usageMetadata), serviceTier, json?.usageMetadata, resp);
-  if (!resp.ok) {
-    const errMsg = json?.error?.message || `HTTP ${resp.status}`;
-    await debugLog('error', 'summary', 'instapaper summary failed (API)', { status: resp.status, error: errMsg });
-    return { summary: '', usage, _diag: `API error ${resp.status}: ${errMsg}` };
-  }
+  // best-effort：不重試（對齊 extractGlossary，見 geminiBestEffortRequest）
+  const r = await geminiBestEffortRequest({
+    model, apiKey, body, serviceTier, fetchTimeoutMs, t0,
+    category: 'summary', label: 'instapaper summary', parseFailLabel: 'instapaper summary body parse failed',
+  });
+  if (!r.ok) return { summary: '', usage: r.usage, _diag: r._diag };
+  const { json, usage } = r;
 
   const rawText = (candidateText(json?.candidates?.[0])).trim();
   await debugLog('info', 'summary', 'instapaper summary done', { elapsed: Date.now() - t0, usage, chars: rawText.length });
@@ -648,36 +609,11 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
   // 行為規則(換行、佔位符)仍緊跟基礎指令,維持 v0.71 的設計核心。
   const effectiveSystem = buildEffectiveSystemInstruction(systemInstruction, texts, joined, glossary, fixedGlossary, forbiddenTerms);
 
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: joined }] }],
-    systemInstruction: { parts: [{ text: effectiveSystem }] },
-    generationConfig: {
-      ...buildTemperatureField(model, temperature),
-      // v1.10.18:Gemini 3 不送 topP/topK(見 buildSamplingFields)。
-      ...buildSamplingFields(model, { topP, topK }),
-      maxOutputTokens,
-      // v1.6.12:依模型動態選 thinkingLevel('low' for Pro, 'minimal' for Flash)。
-      // 詳見 pickThinkingConfig 註解;Pro 強制 thinking 不能用 budget=0。
-      thinkingConfig: pickThinkingConfig(model),
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-    ],
-  };
-
-  // 只有在使用者明確選擇 flex/standard/priority 時才送 service_tier。
-  // 若為 'DEFAULT' 或空值則完全不送此欄位，避免舊模型拒絕。
-  // 注意：REST API 欄位名稱用 snake_case（service_tier），值用小寫（flex）,
-  // 對應 Google 官方 REST 範例與 JS SDK 慣例。
-  if (serviceTier && serviceTier !== 'DEFAULT') {
-    body.service_tier = serviceTier.toLowerCase(); // "flex" / "standard" / "priority"
-  }
-
-  // API key 走 x-goog-api-key header,不放 URL(見 fetchWithRetry 註解)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const body = buildGeminiRequestBody({
+    model, userText: joined, systemText: effectiveSystem,
+    temperature, topP, topK, maxOutputTokens, serviceTier,
+  });
+  const url = geminiEndpoint(model);
 
   await debugLog('info', 'api', 'gemini request', {
     model, serviceTier, segments: texts.length, chars: joined.length,
@@ -715,7 +651,7 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
   if (!resp.ok) {
     await debugLog('error', 'api', 'gemini error', { status: resp.status, elapsed: ms, error: json?.error?.message });
     const msg = json?.error?.message || `HTTP ${resp.status}`;
-    throw new Error(msg);
+    throw markIfAuthFailure(new Error(msg), resp.status, json);
   }
 
   // v0.84: candidates 結構驗證。API 可能回傳空 candidates（被安全過濾器擋掉、
@@ -829,28 +765,12 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
 
   const effectiveSystem = buildEffectiveSystemInstruction(systemInstruction, texts, joined, glossary, fixedGlossary, forbiddenTerms);
 
-  const body = {
-    contents: [{ role: 'user', parts: [{ text: joined }] }],
-    systemInstruction: { parts: [{ text: effectiveSystem }] },
-    generationConfig: {
-      ...buildTemperatureField(model, temperature),
-      // v1.10.18:Gemini 3 不送 topP/topK(見 buildSamplingFields)。
-      ...buildSamplingFields(model, { topP, topK }),
-      maxOutputTokens,
-      thinkingConfig: pickThinkingConfig(model),
-    },
-    safetySettings: [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-    ],
-  };
-  if (serviceTier && serviceTier !== 'DEFAULT') body.service_tier = serviceTier.toLowerCase();
-
-  // streamGenerateContent endpoint with alt=sse
-  // API key 走 x-goog-api-key header,不放 URL(見 fetchWithRetry 註解)
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const body = buildGeminiRequestBody({
+    model, userText: joined, systemText: effectiveSystem,
+    temperature, topP, topK, maxOutputTokens, serviceTier,
+  });
+  // 串流走 streamGenerateContent + alt=sse
+  const url = geminiEndpoint(model, 'streamGenerateContent?alt=sse');
 
   await debugLog('info', 'api', 'gemini stream request', {
     model, segments: texts.length, chars: joined.length,

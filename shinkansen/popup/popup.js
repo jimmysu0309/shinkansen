@@ -290,38 +290,71 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+// init 要用到的 storage key：開啟時各一次讀齊（sync / local 並行），不逐項往返。
+// 新增 init 階段要讀的設定時加進這兩張表，不要在 init 內另外 await 一次 storage
+const INIT_SYNC_KEYS = [
+  'uiLanguage', 'targetLanguage', 'autoTranslate', 'autoConvertZh', 'displayMode', 'translatePresets',
+  'disableUpdateNotice', 'iosPromoDismissed', 'glossary', 'instapaperEnabled', 'ytSubtitle',
+];
+// instapaperToken 在 storage.local（2026-09-11 起，見 storage.js migrateInstapaperTokenIfNeeded）
+const INIT_LOCAL_KEYS = ['welcomeNotice', 'updateAvailable', 'apiKey', 'instapaperToken'];
+
 async function init() {
   // 從 manifest 動態讀版本號，避免日後忘記同步
   const manifest = browser.runtime.getManifest();
   $('version').textContent = 'v' + manifest.version;
 
-  // v1.8.60: 不在這裡呼叫 refreshShortcutHint() — 此時 _currentTarget 仍是初始 zh-TW,
-  // 會把 t('popup.shortcut.value') 的 zh-TW 字串塞進 #shortcut-hint 黏到後面 applyI18n
-  // 之後 stale。改在 storage 讀完 + applyI18n 之後一起呼叫(見下方)。
+  // 開啟時要用的設定一次讀齊。原本是 9 次循序往返（介面語言排在第 4 次之後才套用，非繁中
+  // 使用者會先看到一瞬間的繁中畫面；翻譯按鈕要等全部讀完才更新）。讀取失敗視為空物件，
+  // 各欄位走預設值——popup 仍可操作
+  const [syncData, localData] = await Promise.all([
+    browser.storage.sync.get(INIT_SYNC_KEYS).catch(() => ({})),
+    browser.storage.local.get(INIT_LOCAL_KEYS).catch(() => ({})),
+  ]);
+  // v0.62 起：autoTranslate 仍走 sync（跨裝置同步），apiKey 改走 local（不同步）
+  const {
+    autoTranslate = false, displayMode = 'single', translatePresets = [], uiLanguage, targetLanguage,
+    autoConvertZh = true, disableUpdateNotice, iosPromoDismissed = false, glossary: gc,
+    instapaperEnabled = false, ytSubtitle: ytSubtitleSaved,
+  } = syncData || {};
+  const { welcomeNotice, updateAvailable, apiKey = '', instapaperToken } = localData || {};
+
+  // 介面語言最先套用——後面所有 t() 與 data-i18n 文字都依它。
+  // P2 (v1.8.60): UI 語系獨立於 targetLanguage,讀 uiLanguage('auto' / 三語)後
+  // 透過 I18N.getUiLanguage('auto') 解析為 navigator.language 推導值。
+  // _currentTarget 現在叫「ui dict 語系」更貼切,變數名沿用
+  _currentTarget = I18N ? I18N.getUiLanguage(uiLanguage || 'auto') : 'zh-TW';
+  if (I18N) I18N.applyI18n(document, _currentTarget);
+  // 語言就位，顯示內文（套用前由 popup.css 的 html.i18n-pending 隱藏，避免先閃繁中）
+  document.documentElement.classList.remove('i18n-pending');
 
   // v1.6.5: welcome banner（CWS 剛升級）優先於 update banner（GitHub 有新版）顯示。
   // 兩者互斥——CWS 自動升級後使用者不需要看「有新版可下載」（已在最新），看「歡迎升級」即可；
   // unpacked 使用者沒 onInstalled update 事件，看到的是黃色 update banner。
   let welcomeShown = false;
-  let welcomeVersion = null; // uiLanguage 解析後重渲染泡泡用(見下方 applyI18n 區塊)
+  let welcomeVersion = null;
+  // AMO source review: RELEASE_HIGHLIGHT_KEYS 對應 lib/i18n.js 內 dev hardcoded 的
+  // 譯文字串（見 lib/release-highlights.js），highlightToHtml 是本檔內的安全
+  // markdown-to-html 轉換（**bold** → <strong>、[text](https://…) → <a>），無 user input。
+  // 語系切換 callback 也用這支重渲染
+  const renderWelcomeBullets = () => {
+    if (!welcomeShown) return;
+    $('welcome-banner-title').textContent = t('popup.banner.welcome', { version: welcomeVersion });
+    $('welcome-bullets').innerHTML = RELEASE_HIGHLIGHT_KEYS
+      .map(k => `<li>${highlightToHtml(t(k))}</li>`)
+      .join('');
+  };
   try {
-    const { welcomeNotice } = await browser.storage.local.get('welcomeNotice');
     const decision = shouldShowWelcomeNotice(welcomeNotice, manifest.version);
     if (decision.removeStale) {
-      // 過期殘留（不同 minor 系列）→ 清除避免日後誤顯示
-      await browser.storage.local.remove('welcomeNotice');
+      // 過期殘留（不同 minor 系列）→ 清除避免日後誤顯示（不等它完成）
+      browser.storage.local.remove('welcomeNotice').catch(() => {});
     } else if (decision.show) {
       welcomeShown = true;
       welcomeVersion = welcomeNotice.version;
       $('update-dot').hidden = false;
       $('welcome-banner').hidden = false;
-      $('welcome-banner-title').textContent = t('popup.banner.welcome', { version: welcomeNotice.version });
-      // AMO source review: RELEASE_HIGHLIGHT_KEYS 對應 lib/i18n.js 內 dev hardcoded 的
-      // 譯文字串（見 lib/release-highlights.js），highlightToHtml 是本檔內的安全
-      // markdown-to-html 轉換（**bold** → <strong>、[text](https://…) → <a>），無 user input。
-      $('welcome-bullets').innerHTML = RELEASE_HIGHLIGHT_KEYS
-        .map(k => `<li>${highlightToHtml(t(k))}</li>`)
-        .join('');
+      renderWelcomeBullets();
     }
   } catch { /* 略 */ }
 
@@ -329,34 +362,25 @@ async function init() {
   // MAS build:整段跳過 — defense in depth,即使 storage 殘留舊 updateAvailable
   // 也不錯顯 banner(checkForUpdate 已在 update-check.js 內 MAS gate,正常不會
   // 寫入 storage,但若使用者從 Developer ID 切換到 MAS 安裝,storage 可能殘留)。
-  if (!welcomeShown && !IS_MAS_BUILD) {
+  if (!welcomeShown && !IS_MAS_BUILD && disableUpdateNotice !== true) {
     try {
-      const { disableUpdateNotice } = await browser.storage.sync.get('disableUpdateNotice');
-      if (disableUpdateNotice !== true) {
-        const { updateAvailable } = await browser.storage.local.get('updateAvailable');
-        // v1.6.5: belt-and-suspenders — banner 顯示前再次驗 storage.version 真的 >
-        // 當前 manifest.version。即使 storage 殘留 stale 資料（例如之前測試殘留、
-        // update-check 還沒跑、或 fetch 失敗未清），UI 層也不會錯誤顯示「有新版」
-        // 然後跳到自身版本的 release 頁。
-        if (updateAvailable && updateAvailable.version && updateAvailable.releaseUrl
-            && isWorthNotifying(updateAvailable.version, manifest.version)) {
-          $('update-dot').hidden = false;
-          const banner = $('update-banner');
-          banner.hidden = false;
-          $('update-banner-version').textContent = t('popup.banner.updateNoticeVersion', {
-            newVersion: updateAvailable.version,
-            currentVersion: manifest.version,
-          });
-        }
+      // v1.6.5: belt-and-suspenders — banner 顯示前再次驗 storage.version 真的 >
+      // 當前 manifest.version。即使 storage 殘留 stale 資料（例如之前測試殘留、
+      // update-check 還沒跑、或 fetch 失敗未清），UI 層也不會錯誤顯示「有新版」
+      // 然後跳到自身版本的 release 頁。
+      if (updateAvailable && updateAvailable.version && updateAvailable.releaseUrl
+          && isWorthNotifying(updateAvailable.version, manifest.version)) {
+        $('update-dot').hidden = false;
+        const banner = $('update-banner');
+        banner.hidden = false;
+        $('update-banner-version').textContent = t('popup.banner.updateNoticeVersion', {
+          newVersion: updateAvailable.version,
+          currentVersion: manifest.version,
+        });
       }
-    } catch { /* 讀取失敗就略過 */ }
+    } catch { /* 資料異常就略過 */ }
   }
 
-  // v0.62 起：autoTranslate 仍走 sync（跨裝置同步），apiKey 改走 local（不同步）
-  // P2 (v1.8.60): UI 語系獨立於 targetLanguage,讀 uiLanguage('auto' / 三語)後
-  // 透過 I18N.getUiLanguage('auto') 解析為 navigator.language 推導值
-  const { autoTranslate = false, displayMode = 'single', translatePresets = [], uiLanguage, targetLanguage, autoConvertZh = true } = await browser.storage.sync.get(['autoTranslate', 'displayMode', 'translatePresets', 'uiLanguage', 'targetLanguage', 'autoConvertZh']);
-  const { apiKey = '' } = await browser.storage.local.get(['apiKey']);
   $('auto').checked = autoTranslate;
 
   // 翻譯目標語言 picker(saved 不在合法集合 → 走 DEFAULT_SETTINGS.targetLanguage,
@@ -370,34 +394,18 @@ async function init() {
   }
   $('auto-convert-zh-toggle').checked = autoConvertZh === true;
 
-  // P2: UI i18n — 寫入 _currentTarget(現在叫「ui dict 語系」更貼切,但變數名沿用),
-  // 套 applyI18n,訂閱 storage.uiLanguage 變動
-  _currentTarget = I18N ? I18N.getUiLanguage(uiLanguage || 'auto') : 'zh-TW';
   // iOS 上架提示 banner:iOS build 不顯示;使用者按 × 後(sync.iosPromoDismissed)永久關閉。
   // href 依 UI 語系決定 storefront(語系切換 callback 內同步更新)
-  {
-    const { iosPromoDismissed = false } = await browser.storage.sync.get(['iosPromoDismissed']);
-    $('ios-promo-banner').hidden = IS_IOS_BUILD || iosPromoDismissed === true;
-    if (I18N?.iosAppStoreUrl) $('ios-promo-link').href = I18N.iosAppStoreUrl(_currentTarget);
-  }
-  // welcome 泡泡在 uiLanguage 解析前就渲染(上方 banner 區塊,t() 當時 fallback
-  // zh-TW),非中文 UI 使用者會看到繁中條目——語系就緒後重渲染一次(2026-08-20 發現
-  // 既有 drift,泡泡帶 App Store 連結對外通知後不可再放著)。語系切換 callback 也重渲染
-  const rerenderWelcomeBullets = () => {
-    if (!welcomeShown) return;
-    $('welcome-banner-title').textContent = t('popup.banner.welcome', { version: welcomeVersion });
-    $('welcome-bullets').innerHTML = RELEASE_HIGHLIGHT_KEYS
-      .map(k => `<li>${highlightToHtml(t(k))}</li>`)
-      .join('');
-  };
+  $('ios-promo-banner').hidden = IS_IOS_BUILD || iosPromoDismissed === true;
+  if (I18N?.iosAppStoreUrl) $('ios-promo-link').href = I18N.iosAppStoreUrl(_currentTarget);
+
+  // 訂閱 storage.uiLanguage 變動
   if (I18N) {
-    I18N.applyI18n(document, _currentTarget);
-    rerenderWelcomeBullets();
     I18N.subscribeUiLanguageChange((newUi /* , newPref */) => {
       _currentTarget = newUi || 'zh-TW';
       I18N.applyI18n(document, _currentTarget);
       if (I18N.iosAppStoreUrl) $('ios-promo-link').href = I18N.iosAppStoreUrl(_currentTarget);
-      rerenderWelcomeBullets();
+      renderWelcomeBullets();
       // 動態欄位重新整理(cache / usage / button label / shortcut)
       refreshCacheInfo();
       refreshUsageInfo();
@@ -405,27 +413,36 @@ async function init() {
       refreshShortcutHint();
     });
   }
-  // v1.8.60: _currentTarget ready 後才呼叫 refreshShortcutHint(原本在 init 開頭呼叫,
-  // 那時 _currentTarget=zh-TW 會把繁中「快速切換」黏到 #shortcut-hint, applyI18n 也救不回
-  // 因為這個元素沒掛 data-i18n、由 JS 動態設 textContent)。
+  // v1.8.60: _currentTarget ready 後才呼叫 refreshShortcutHint(#shortcut-hint 沒掛 data-i18n、
+  // 由 JS 動態設 textContent,語系沒就緒就呼叫會黏上繁中字串,applyI18n 救不回)。
   refreshShortcutHint();
 
   // v1.5.0: 顯示模式 toggle 初始狀態
   setDisplayModeButtons(displayMode === 'dual' ? 'dual' : 'single');
 
-  // v0.73: 術語表一致化開關（讀 browser.storage.sync 的 glossary.enabled）
-  try {
-    const { glossary: gc } = await browser.storage.sync.get('glossary');
-    $('glossary-toggle').checked = gc?.enabled ?? false;
-  } catch { /* 讀取失敗時維持預設 checked */ }
+  // v0.73: 術語表一致化開關（sync 的 glossary.enabled）
+  $('glossary-toggle').checked = gc?.enabled ?? false;
 
   // 送到 Instapaper：只有「已啟用且已連結」才顯示按鈕
-  try {
-    const { instapaperEnabled = false } = await browser.storage.sync.get(['instapaperEnabled']);
-    // token 在 storage.local（2026-09-11 起，見 storage.js migrateInstapaperTokenIfNeeded）
-    const { instapaperToken } = await browser.storage.local.get(['instapaperToken']);
-    $('send-to-instapaper-btn').hidden = !(instapaperEnabled === true && !!instapaperToken);
-  } catch { /* 讀取失敗維持 hidden */ }
+  $('send-to-instapaper-btn').hidden = !(instapaperEnabled === true && !!instapaperToken);
+
+  // v1.8.12: 只有當 translatePresets 中有任一 slot 用 Gemini engine 時，才提醒未設 API Key。
+  // 使用者若三組 preset 都改成 Google MT / 自訂模型，popup 不再嘮叨他沒填 Gemini Key。
+  // 沒 key 時狀態列本身就是入口：點一下直接開設定頁（新使用者第一眼就知道下一步做什麼）
+  statusEl.classList.remove('status-cta');
+  statusEl.onclick = null;
+  if (!apiKey && presetsRequireGemini(translatePresets)) {
+    statusEl.textContent = t('popup.status.noApiKey');
+    statusEl.style.color = '#ff3b30';
+    statusEl.classList.add('status-cta');
+    statusEl.onclick = () => $('options-btn').click();
+  }
+
+  // 靜態設定都就位了：動態欄位（快取 / 用量 / 翻譯按鈕狀態）立刻開始查，不等下面的
+  // 影片頁字幕開關（那段要問分頁、等 content script 回應）
+  refreshCacheInfo();
+  refreshUsageInfo();
+  refreshTranslateButton();
 
   // v1.2.12: YouTube 字幕 toggle — 只在 YouTube 影片頁才顯示
   // v1.4.13: toggle 語意從「當前 active 狀態」改為「ytSubtitle.autoTranslate 設定值」，
@@ -441,8 +458,8 @@ async function init() {
     // 2026-10-19:X 推文頁（content-x.js 字幕翻譯同樣共用 ytSubtitle.autoTranslate）
     const isXStatus = /^https:\/\/(?:[\w-]+\.)?(?:x|twitter)\.com\/[^/]+\/status\/\d+/.test(url);
     if (isYtWatch || isDriveFile || isXStatus) {
-      // 批次 8 D10:三個 toggle 共用同一筆 ytSubtitle,合併成一次 sync.get(原本連讀 2-3 次)
-      const { ytSubtitle = {} } = await browser.storage.sync.get('ytSubtitle');
+      // 三個 toggle 共用同一筆 ytSubtitle（已隨 init 開頭那一次讀齊）
+      const ytSubtitle = ytSubtitleSaved || {};
       if (isYtWatch) {
         $('yt-subtitle-row').hidden = false;
         // 沒設定過視為 true（與 DEFAULT_SETTINGS.ytSubtitle.autoTranslate 對齊）
@@ -472,22 +489,6 @@ async function init() {
       // content-youtube.js / content-drive.js 由 displayMode === 'dual' 導出
     }
   } catch { /* 非影片頁面，保持 hidden */ }
-
-  // v1.8.12: 只有當 translatePresets 中有任一 slot 用 Gemini engine 時，才提醒未設 API Key。
-  // 使用者若三組 preset 都改成 Google MT / 自訂模型，popup 不再嘮叨他沒填 Gemini Key。
-  // 沒 key 時狀態列本身就是入口：點一下直接開設定頁（新使用者第一眼就知道下一步做什麼）
-  statusEl.classList.remove('status-cta');
-  statusEl.onclick = null;
-  if (!apiKey && presetsRequireGemini(translatePresets)) {
-    statusEl.textContent = t('popup.status.noApiKey');
-    statusEl.style.color = '#ff3b30';
-    statusEl.classList.add('status-cta');
-    statusEl.onclick = () => $('options-btn').click();
-  }
-
-  refreshCacheInfo();
-  refreshUsageInfo();
-  refreshTranslateButton();
 }
 
 $('translate-btn').addEventListener('click', async () => {

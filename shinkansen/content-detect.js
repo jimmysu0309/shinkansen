@@ -126,7 +126,7 @@
   // + 每個 open shadow root 的 textContent（偵測層會進 shadow root），是段落 innerText /
   // text node 的超集。用原生 regex 掃，長頁 (300K 字) 約 1ms。
   const _SIMP_ONLY_RE = new RegExp('[' + Array.from(SIMPLIFIED_ONLY_CHARS).join('') + ']', 'u');
-  const _ANY_CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]/u;
+  const _ANY_CJK_RE = new RegExp('[' + SK.HAN_CLASS + ']', 'u');
   // 日文 / 韓文不是中文變體（2026-11-15 code review D-1）：日文新字體大量落在簡體特徵
   // 字集內（国 / 会 / 学 / 画…），舊字體與韓文漢字又多與繁體同形，文字級無法與中文
   // 區分。真實頁實測：日文百科條目載入後被自動轉換 130 個元素（含整句帶假名的句子、
@@ -144,7 +144,7 @@
     return ((backup ? (backup.orig || '') : (document.documentElement.lang || '')) + '');
   };
   const _KANA_HANGUL_G = /[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9D\uAC00-\uD7AF]/gu;
-  const _HAN_G = /[\u3400-\u4DBF\u4E00-\u9FFF]/gu;
+  const _HAN_G = new RegExp('[' + SK.HAN_CLASS + ']', 'gu');
   function _isKanaOrHangulCode(code) {
     return (code >= 0x3040 && code <= 0x30FF) || (code >= 0x31F0 && code <= 0x31FF) ||
       (code >= 0xFF66 && code <= 0xFF9D) || (code >= 0xAC00 && code <= 0xD7AF);
@@ -257,7 +257,9 @@
     return ea / letters.length >= 0.5;
   };
 
-  const _CJK_RE = /[一-鿿㐀-䶿぀-ゟ゠-ヿ가-힯]/;
+  // 東亞文字（漢字 + 假名 + 諺文），範圍定義見 content-ns.js SK.EA_LETTER_CLASS
+  const _CJK_RE = new RegExp('[' + SK.EA_LETTER_CLASS + ']');
+  const _CJK_G = new RegExp('[' + SK.EA_LETTER_CLASS + ']', 'g');
   function _buttonThreshold(text) { return _CJK_RE.test(text) ? 3 : 8; }
 
   // root 內是否有「明眼使用者看得到」的文字：任一非空 text node，其到 root 之間的祖先
@@ -647,7 +649,8 @@
     // collectParagraphs 會把 LI 整顆收進候選,inject 譯文時嵌套 dropdown-menu 結構
     // 被破壞 → 全部子項平鋪展開亂版。Bootstrap / Headless UI / Reach UI 等任何符合
     // ARIA 的 dropdown 共用此屬性,屬結構性通則不是站點特判。
-    let nonUtilityCount = 0;
+    // 只需要知道「有沒有」非 utility 按鈕，找到第一顆就停（不必數完全部）
+    let hasNonUtility = false;
     for (const btn of buttons) {
       if (btn.tagName === 'A' && btn.getAttribute('role') === 'button') {
         const ariaHaspopup = btn.getAttribute('aria-haspopup');
@@ -670,9 +673,9 @@
         if (isCodeUtility) break;
         cur = parent;
       }
-      if (!isCodeUtility) nonUtilityCount++;
+      if (!isCodeUtility) { hasNonUtility = true; break; }
     }
-    if (nonUtilityCount === 0) return false;
+    if (!hasNonUtility) return false;
     // 2026-07-09:prose 段落內嵌註腳按鈕不是 widget 容器。bigfoot.js 類註腳 lib 會把
     // <sup><a rel="footnote"> 改造成 <div><button> 塞進 <p>，原本整段 P 被當互動
     // widget 跳過，一個字都翻不到(leancrew 實測，probe-leancrew-footnote.js 重現)。
@@ -1134,6 +1137,18 @@
     // wholeUnitEls 由 results 增量同步（不逐一改各 push 點，新增收集入口也不會漏登記）。
     const runMembers = new Set();
     const wholeUnitEls = new Set();
+    // fragment 單元進結果的唯一入口：登記 results / seen / runMembers 三處必須一起做
+    //（漏登記 runMembers = 補抓 pass 把 run 內元素再收一次；漏登記 seen = walker 重複收）。
+    // statKeys：每個 fragment 各累加一次的統計欄位（各呼叫點名稱不同，僅供診斷）。
+    function commitFragments(frags, ...statKeys) {
+      for (const f of frags) {
+        results.push(f);
+        seen.add(f.startNode);
+        let _n = f.startNode;
+        while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
+        if (stats) for (const k of statKeys) stats[k] = (stats[k] || 0) + 1;
+      }
+    }
     let _wholeUnitCursor = 0;
     function isCoveredByCollectedAncestor(el) {
       for (; _wholeUnitCursor < results.length; _wholeUnitCursor++) {
@@ -1348,13 +1363,7 @@
                 // 結構通則(§8):描述「fragment 容器是其他 block 單元祖先」這個 DOM 巢狀特徵,
                 // 不綁站點 / class。
                 SK.snapshotOnce?.(el);
-                for (const f of frags) {
-                  results.push(f);
-                  seen.add(f.startNode);
-                  let _n = f.startNode;
-                  while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                  if (stats) stats.fragmentUnit = (stats.fragmentUnit || 0) + 1;
-                }
+                commitFragments(frags, 'fragmentUnit');
               }
             } else if (
               // Case B (v1.4.9)：純文字 + BR、無 block 子孫 → 整體當 element 單元
@@ -1379,13 +1388,7 @@
                 fragmentExtracted.add(el);
                 // 趁全頁未翻譯先 snapshot 容器原文,確保 RESTORE 拿到乾淨原文(同 Case A v1.10.45)
                 SK.snapshotOnce?.(el);
-                for (const f of splitFrags) {
-                  results.push(f);
-                  seen.add(f.startNode);
-                  let _n = f.startNode;
-                  while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                  if (stats) stats.containerWithBrSplit = (stats.containerWithBrSplit || 0) + 1;
-                }
+                commitFragments(splitFrags, 'containerWithBrSplit');
               } else {
                 results.push({ kind: 'element', el });
                 seen.add(el);
@@ -1414,13 +1417,7 @@
               const frags = extractInlineFragments(el);
               if (frags.length > 0) {
                 fragmentExtracted.add(el);
-                for (const f of frags) {
-                  results.push(f);
-                  seen.add(f.startNode);
-                  let _n = f.startNode;
-                  while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                  if (stats) stats.inlineMixedFragment = (stats.inlineMixedFragment || 0) + 1;
-                }
+                commitFragments(frags, 'inlineMixedFragment');
               }
             } else if (
               // Case D:inline-style 容器（SPAN）直接含 text + 至少一個非 BR element 子。
@@ -1451,7 +1448,7 @@
               // (負向對照 short-inline-nav「Home · About」12 字)必須維持被擋。
               (() => {
                 const _total = (el.textContent || '').trim();
-                const _cjk = (_total.match(/[぀-ヿ㐀-䶿一-鿿가-힯]/g) || []).length;
+                const _cjk = (_total.match(_CJK_G) || []).length;
                 const _cjkDominant = _cjk >= 5 && _cjk * 2 >= _total.length;
                 const _t = _cjkDominant ? 10 : 20;
                 return directTextLength(el) >= _t ||
@@ -1462,13 +1459,7 @@
               const frags = extractInlineFragments(el);
               if (frags.length > 0) {
                 fragmentExtracted.add(el);
-                for (const f of frags) {
-                  results.push(f);
-                  seen.add(f.startNode);
-                  let _n = f.startNode;
-                  while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                  if (stats) stats.inlineMixedSpan = (stats.inlineMixedSpan || 0) + 1;
-                }
+                commitFragments(frags, 'inlineMixedSpan');
               }
             } else if (
               // Case E (v1.9.14):inline-style 容器 SPAN 直接含 text + BR(無非 BR element 子)。
@@ -1604,13 +1595,7 @@
                 const frags = extractInlineFragments(s);
                 if (frags.length === 0) continue;
                 fragmentExtracted.add(s);
-                for (const f of frags) {
-                  results.push(f);
-                  seen.add(f.startNode);
-                  let _n = f.startNode;
-                  while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                  if (stats) stats.multiSegmentWrapperFragment = (stats.multiSegmentWrapperFragment || 0) + 1;
-                }
+                commitFragments(frags, 'multiSegmentWrapperFragment');
               }
               // Case F 容器內的 <a>:若 A 內含已偵測 leaf SPAN 則加 seen(防重複收),
               // 否則不加——讓 leaf-content-anchor 路徑獨立偵測(A 本身有文字但沒
@@ -1755,14 +1740,7 @@
             const frags = extractInlineFragments(el, { containerBoundary: true, requireDirectText: true });
             if (frags.length > 0) {
               fragmentExtracted.add(el);
-              for (const f of frags) {
-                results.push(f);
-                seen.add(f.startNode);
-                let _n = f.startNode;
-                while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                if (stats) stats.fragmentUnit = (stats.fragmentUnit || 0) + 1;
-                if (stats) stats.mediaCardDirectTextFragment = (stats.mediaCardDirectTextFragment || 0) + 1;
-              }
+              commitFragments(frags, 'fragmentUnit', 'mediaCardDirectTextFragment');
             }
           }
           if (SK.BLOCK_TAGS_SET.has(el.tagName)) structurallySkippedBlocks.add(el);
@@ -1780,13 +1758,7 @@
             const frags = extractInlineFragments(el, { extraBoundary: _selfContainerBoundary });
             if (frags.length > 0) {
               fragmentExtracted.add(el);
-              for (const f of frags) {
-                results.push(f);
-                seen.add(f.startNode);
-                let _n = f.startNode;
-                while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-                if (stats) stats.fragmentUnit = (stats.fragmentUnit || 0) + 1;
-              }
+              commitFragments(frags, 'fragmentUnit');
             }
           }
           if (SK.BLOCK_TAGS_SET.has(el.tagName)) structurallySkippedBlocks.add(el);
@@ -1844,13 +1816,7 @@
           if (splitFrags.length >= 2) {
             // 趁全頁未翻譯先 snapshot 容器原文,確保 RESTORE 拿到乾淨原文(同 Case A/B v1.10.45)
             SK.snapshotOnce?.(brTarget);
-            for (const f of splitFrags) {
-              results.push(f);
-              seen.add(f.startNode);
-              let _n = f.startNode;
-              while (_n) { if (_n.nodeType === 1) { seen.add(_n); runMembers.add(_n); } if (_n === f.endNode) break; _n = _n.nextSibling; }
-              if (stats) stats.blockBrSplit = (stats.blockBrSplit || 0) + 1;
-            }
+            commitFragments(splitFrags, 'blockBrSplit');
             // node 與內層 wrapper 都標記，避免 walker 後續訪問 wrapper 時 Case B 重複收集。
             // brTarget 一律進 fragmentExtracted(含 brTarget === node 的情形):split fragment
             // 已涵蓋其子樹的 inline run，不標的話 run 內巢狀 SPAN 會被 Case D/E 再收一次

@@ -325,13 +325,7 @@ function analyzePage(rawPage) {
     }
     for (const l of b._lines) {
       if (!l.plainText || !l.plainText.trim()) continue;
-      const lineBlock = buildBlockFromLines([{
-        bbox: l.bbox,
-        runs: l.runs || [],
-        fontSize: l.fontSize,
-        plainText: l.plainText,
-        dominantFontName: l.dominantFontName,
-      }], b.column);
+      const lineBlock = buildBlockFromLines([toLineLike(l)], b.column);
       const cells = maybeSubsplitTableRowCells(lineBlock, medianLineHeight);
       for (const c of cells) c.type = classifyBlockType(c, ctx);
       exploded.push(...cells);
@@ -600,6 +594,26 @@ function classifyBlockType(block, ctx) {
 
 // ---------- 1) 同視覺行 merge(canvas 座標) ----------
 
+// 把「已按 top 升序排好」的元素切成視覺列：以每列第一個（top 最小）元素的 top 為基準，
+// top 差在 SAME_LINE_Y_TOLERANCE 內的收進同一列。回傳每列一個新陣列（保持輸入順序）。
+// 分行（run → line）、表格列偵測、同列兄弟標記、表單 label/value 合併都用這一支，
+// 「什麼叫同一視覺列」只有這一個定義。
+// 一定要先按 top 排序再切：用「tolerance 式 y 相等」當 sort comparator 不具遞移性
+//（a≈b、b≈c 可推 a≉c），排序結果依實作而異
+function splitSortedIntoVisualRows(sorted, topOf) {
+  const rows = [];
+  for (let i = 0; i < sorted.length;) {
+    const refTop = topOf(sorted[i]);
+    let j = i;
+    while (j + 1 < sorted.length && Math.abs(topOf(sorted[j + 1]) - refTop) <= SAME_LINE_Y_TOLERANCE) {
+      j++;
+    }
+    rows.push(sorted.slice(i, j + 1));
+    i = j + 1;
+  }
+  return rows;
+}
+
 function groupIntoLines(runs, medianLineHeight) {
   // 兩階段分行,取代原本「tolerance 式 y 相等 + left tiebreak」單一 comparator:
   // 那種 comparator 非遞移(a≈b、b≈c 可推 a≉c),Array.sort 對非遞移 comparator
@@ -611,16 +625,8 @@ function groupIntoLines(runs, medianLineHeight) {
   const sameLineMaxXGap = medianLineHeight * SAME_LINE_MAX_X_GAP_FACTOR;
 
   // 階段 1:以 row 第一條(top 最小)run 的 top 為 refTop,收同 row 的 runs
-  const rows = [];
-  for (let i = 0; i < sorted.length;) {
-    const refTop = sorted[i].bbox[1];
-    let j = i;
-    while (j + 1 < sorted.length && Math.abs(sorted[j + 1].bbox[1] - refTop) <= SAME_LINE_Y_TOLERANCE) {
-      j++;
-    }
-    rows.push({ refTop, runs: sorted.slice(i, j + 1) });
-    i = j + 1;
-  }
+  const rows = splitSortedIntoVisualRows(sorted, (r) => r.bbox[1])
+    .map((rowRuns) => ({ refTop: rowRuns[0].bbox[1], runs: rowRuns }));
   // 階段 1.5:同基線歸位（見 regroupRunsByBaseline 註解）
   regroupRunsByBaseline(rows, sorted, sameLineMaxXGap);
 
@@ -1015,19 +1021,7 @@ const TABLE_CONTINUATION_LEFT_TOLERANCE_FACTOR = 0.5;
 
 function groupLinesIntoVisualRows(lines) {
   const sortedIdx = lines.map((_, i) => i).sort((a, b) => lines[a].bbox[1] - lines[b].bbox[1]);
-  const rows = [];
-  let start = 0;
-  while (start < sortedIdx.length) {
-    let end = start;
-    const refTop = lines[sortedIdx[start]].bbox[1];
-    while (end + 1 < sortedIdx.length &&
-      Math.abs(lines[sortedIdx[end + 1]].bbox[1] - refTop) <= SAME_LINE_Y_TOLERANCE) {
-      end++;
-    }
-    rows.push(sortedIdx.slice(start, end + 1));
-    start = end + 1;
-  }
-  return rows;
+  return splitSortedIntoVisualRows(sortedIdx, (i) => lines[i].bbox[1]);
 }
 
 // 回傳每條 line 是否屬於表格（表格列成員或儲存格續行）
@@ -1280,20 +1274,11 @@ const SIBLING_ROW_MIN_X_GAP_FACTOR = 8;
 function markSiblingsInRow(lines, medianLineHeight) {
   const minGap = SIBLING_ROW_MIN_X_GAP_FACTOR * (medianLineHeight || 12);
   // 先按 top 分群(允許 SAME_LINE_Y_TOLERANCE 容忍)
-  const sortedIdx = lines.map((_, i) => i).sort((a, b) => lines[a].bbox[1] - lines[b].bbox[1]);
-  let groupStart = 0;
-  while (groupStart < sortedIdx.length) {
-    let groupEnd = groupStart;
-    const refTop = lines[sortedIdx[groupStart]].bbox[1];
-    while (groupEnd + 1 < sortedIdx.length &&
-      Math.abs(lines[sortedIdx[groupEnd + 1]].bbox[1] - refTop) <= SAME_LINE_Y_TOLERANCE) {
-      groupEnd++;
-    }
-    const groupSize = groupEnd - groupStart + 1;
+  for (const row of groupLinesIntoVisualRows(lines)) {
     // 條件 2:剛好 2 條 line(>= 3 條視為表格 cell,不切)
-    if (groupSize === 2) {
-      const a = lines[sortedIdx[groupStart]];
-      const b = lines[sortedIdx[groupEnd]];
+    if (row.length === 2) {
+      const a = lines[row[0]];
+      const b = lines[row[1]];
       const left = a.bbox[0] < b.bbox[0] ? a : b;
       const right = a.bbox[0] < b.bbox[0] ? b : a;
       const xGap = right.bbox[0] - left.bbox[2];
@@ -1306,7 +1291,6 @@ function markSiblingsInRow(lines, medianLineHeight) {
         b.siblingLine = a;
       }
     }
-    groupStart = groupEnd + 1;
   }
 }
 
@@ -1414,6 +1398,20 @@ function splitColumnIntoBlocks(colLines, medianLineHeight, columnIdx) {
   }
   blocks.push(buildBlockFromLines(currentLines, columnIdx));
   return blocks;
+}
+
+// block._lines 元素（或任何帶同樣欄位的 line）→ buildBlockFromLines 吃的 lineLike。
+// 所有「拿既有 block 的 _lines 重建 block」的路徑（拆標題 / 拆清單 / 拆表單列 / 併續行 …）
+// 都走這一支：runs 一定要帶下去，漏掉的話重建出來的 block.styleSegments 會是空的
+//（行內粗體 / 連結全失），dominantFontName 漏掉則標題偵測失準
+function toLineLike(l) {
+  return {
+    bbox: l.bbox,
+    runs: l.runs || [],
+    fontSize: l.fontSize,
+    plainText: l.plainText,
+    dominantFontName: l.dominantFontName,
+  };
 }
 
 function buildBlockFromLines(lines, columnIdx) {
@@ -1610,15 +1608,7 @@ function maybeSplitHeadingsAcrossBlock(block, medianLineHeight) {
     .filter((seg) => seg.length > 0)
     .map((seg) =>
       buildBlockFromLines(
-        seg.map((l) => ({
-          bbox: l.bbox,
-          // W7:把 _lines 帶下來的 runs 傳回 buildBlockFromLines,讓
-          // styleSegments 能正確重建。原本傳 [] 會導致 sub-split heading 無 inline style
-          runs: l.runs || [],
-          fontSize: l.fontSize,
-          plainText: l.plainText,
-          dominantFontName: l.dominantFontName,
-        })),
+        seg.map(toLineLike),
         block.column
       )
     );
@@ -1680,13 +1670,7 @@ function maybeSubsplitListBlock(block) {
   const totalLines = lines.length;
   const parentRunCount = block.runCount || 0;
   return groups.map((g) => {
-    const lineLikes = g.map((l) => ({
-      bbox: l.bbox,
-      runs: l.runs || [],
-      fontSize: l.fontSize,
-      plainText: l.plainText,
-      dominantFontName: l.dominantFontName,
-    }));
+    const lineLikes = g.map(toLineLike);
     const subBlock = buildBlockFromLines(lineLikes, block.column);
     subBlock.runCount = Math.round(parentRunCount * (g.length / totalLines));
     return subBlock;
@@ -1704,14 +1688,8 @@ function mergeLabelValueRows(lines, medianLineHeight) {
   // left tiebreak」comparator 非遞移,sort 輸出依實作而異
   const sorted = lines.slice().sort((a, b) => a.bbox[1] - b.bbox[1]);
   const out = [];
-  let i = 0;
-  while (i < sorted.length) {
-    const refTop = sorted[i].bbox[1];
-    let j = i;
-    while (j + 1 < sorted.length && Math.abs(sorted[j + 1].bbox[1] - refTop) <= SAME_LINE_Y_TOLERANCE) {
-      j++;
-    }
-    const row = sorted.slice(i, j + 1).sort((a, b) => a.bbox[0] - b.bbox[0]);
+  for (const rowLines of splitSortedIntoVisualRows(sorted, (l) => l.bbox[1])) {
+    const row = rowLines.sort((a, b) => a.bbox[0] - b.bbox[0]);
     const consumed = new Set();
     for (let k = 0; k < row.length; k++) {
       if (consumed.has(k)) continue;
@@ -1739,7 +1717,6 @@ function mergeLabelValueRows(lines, medianLineHeight) {
       }
       out.push(a);
     }
-    i = j + 1;
   }
   return out;
 }
@@ -1751,13 +1728,7 @@ function maybeSubsplitFormBlock(block) {
   if (lines.length < FORM_SUBSPLIT_MIN_LINES) return [block];
   const labelLines = lines.filter((l) => FORM_LABEL_RE.test(l.plainText || ''));
   if (labelLines.length < lines.length * FORM_SUBSPLIT_LABEL_RATIO) return [block];
-  return lines.map((l) => buildBlockFromLines([{
-    bbox: l.bbox,
-    runs: l.runs || [],
-    fontSize: l.fontSize,
-    plainText: l.plainText,
-    dominantFontName: l.dominantFontName,
-  }], block.column));
+  return lines.map((l) => buildBlockFromLines([toLineLike(l)], block.column));
 }
 
 // table-row cell split:lineCount=1 + ≥ 3 runs + 相鄰 runs gap > medianLH × TABLE_CELL_GAP_FACTOR(1.2)
@@ -1854,13 +1825,7 @@ function splitRowPairedBlocks(blocks, medianLineHeight, ctx) {
     }
     for (const l of lines) {
       if (!l.plainText || !l.plainText.trim()) continue;
-      const lineBlock = buildBlockFromLines([{
-        bbox: l.bbox,
-        runs: l.runs || [],
-        fontSize: l.fontSize,
-        plainText: l.plainText,
-        dominantFontName: l.dominantFontName,
-      }], b.column);
+      const lineBlock = buildBlockFromLines([toLineLike(l)], b.column);
       lineBlock.type = classifyBlockType(lineBlock, ctx);
       out.push(lineBlock);
     }
@@ -1996,13 +1961,7 @@ function mergeWrapFragments(blocks, medianLineHeight) {
           if (Math.abs((cur.fontSize || 0) - (cand.fontSize || 0)) > fontTol) break;
           // 併:以兩塊的 _lines 重建(styleSegments 自動接回)
           const mergedBlock = buildBlockFromLines(
-            [...(cur._lines || []), ...(cand._lines || [])].map((l) => ({
-              bbox: l.bbox,
-              runs: l.runs || [],
-              fontSize: l.fontSize,
-              plainText: l.plainText,
-              dominantFontName: l.dominantFontName,
-            })),
+            [...(cur._lines || []), ...(cand._lines || [])].map(toLineLike),
             cur.column
           );
           mergedBlock.type = cur.type;
@@ -2036,13 +1995,7 @@ function maybeSplitNarrowMultilineBlock(block, colLefts, colRights) {
   const ratio = (maxLineRight - colLeft) / colWidth;
   if (ratio >= NARROW_BLOCK_MAX_RIGHT_RATIO) return [block];
 
-  return lines.map((l) => buildBlockFromLines([{
-    bbox: l.bbox,
-    runs: l.runs || [],
-    fontSize: l.fontSize,
-    plainText: l.plainText,
-    dominantFontName: l.dominantFontName,
-  }], block.column));
+  return lines.map((l) => buildBlockFromLines([toLineLike(l)], block.column));
 }
 
 // W7-iter:export 給 unit spec 驗 narrow-multi-line split 路徑

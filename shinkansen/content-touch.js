@@ -209,7 +209,9 @@
   // 延遲）就完成套用，避免第一次 tap 還用到舊設定。iOS only（桌面 background 也有
   // IS_IOS_BUILD gate，這裡再 gate 一層省掉桌面的無謂訊息）。distribution-cs.js 在本檔
   // 之前載入，IS_IOS_BUILD 此時已就緒。
-  if (SK.IS_IOS_BUILD === true) {
+  // 只由頂層 frame 送：拉回來的設定寫進 storage、與 frame 無關，每個合格 iframe 各送一次只是
+  // 重複的 native messaging 往返（廣告 / 嵌入內容多的頁面一次載入會送出十幾次）。
+  if (SK.IS_IOS_BUILD === true && SK.isTopFrame) {
     // 批次 8 D8:補 .catch 與同檔其他 safeSendMessage 呼叫點對齊(orphan context 靜默)
     SK.safeSendMessage({ type: 'PULL_HOST_SETTINGS' }).catch(() => {});
   }

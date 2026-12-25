@@ -6,6 +6,7 @@
 
 import * as pdfjsLib from '../lib/vendor/pdfjs/pdf.min.mjs';
 import { pageMayHaveColoredBackground, extractImageRects } from './pdf-oplist.js';
+import { docFormat, docExtRegex } from './doc-kinds.js';
 
 // MV3 不能跨 origin 載 worker，必須 vendor 進 extension 並用 chrome.runtime.getURL 指過去
 pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('lib/vendor/pdfjs/pdf.worker.min.mjs');
@@ -95,13 +96,44 @@ export class PdfParseError extends Error {
 }
 
 /**
+ * 用字型物件補完粗體 / 斜體旗標（fontFamily 沒有關鍵字、但字型本身標了 italic / bold 或
+ * 字型名稱帶關鍵字）。就地改寫兩張表；已經是 true 的不會被改回 false。
+ *
+ * 只讀「已經就緒」的字型物件（has → 同步 get）。呼叫時該頁的 getOperatorList 已完成，
+ * 用得到的字型都已送達；這時還沒就緒的（繪圖指令解析中途放棄、文字層有但繪圖指令沒有
+ * 的字型）之後也不會到——帶 callback 的 get 對這種物件永遠不會回呼，等它會讓整份文件
+ * 的解析卡死，所以不等，維持原旗標。
+ *
+ * @param {{ has: (id: string) => boolean, get: (id: string) => any }} commonObjs
+ */
+export function refineFontStyleFlags(commonObjs, styleIsItalic, styleIsBold, italicRe, boldRe) {
+  for (const fn of Object.keys(styleIsItalic)) {
+    if (styleIsItalic[fn] && styleIsBold[fn]) continue;
+    try {
+      if (!commonObjs.has(fn)) continue;
+      const font = commonObjs.get(fn);
+      const name = (font && font.name) || '';
+      if (!styleIsItalic[fn]) {
+        styleIsItalic[fn] = (font && font.italic === true) || italicRe.test(name);
+      }
+      if (!styleIsBold[fn]) {
+        styleIsBold[fn] = (font && font.bold === true) || boldRe.test(name);
+      }
+    } catch {
+      // 拿不到 font 物件 → 維持原旗標
+    }
+  }
+}
+
+/**
  * 上傳前檢查：檔案大小、副檔名/MIME。頁數要等載入後才知道。
  * 回傳 { level: 'ok' | 'error', message?: string }
  */
 export function preflightFile(file) {
   if (!file) return { level: 'error', message: '未選取檔案' };
-  const isPdfMime = file.type === 'application/pdf' || file.type === '';
-  const isPdfExt = /\.pdf$/i.test(file.name || '');
+  // 副檔名 / MIME 的事實在 doc-kinds.js；沒有 MIME 的檔案（拖放時常見）也放行，交給解析判斷
+  const isPdfMime = file.type === '' || docFormat('pdf').mimes.includes(file.type);
+  const isPdfExt = docExtRegex(['pdf']).test(file.name || '');
   if (!isPdfMime && !isPdfExt) {
     return { level: 'error', message: '檔案類型不符，請選擇 PDF' };
   }
@@ -279,21 +311,7 @@ async function extractRawDoc(pdfDoc, file, onProgress, options) {
       const opList = await page.getOperatorList(); // 觸發 worker font load
       mayHaveColoredBackground = pageMayHaveColoredBackground(opList);
       imageRects = extractImageRects(opList, viewport.transform, viewport.width, viewport.height);
-      for (const fn of Object.keys(styleIsItalic)) {
-        if (styleIsItalic[fn] && styleIsBold[fn]) continue;
-        try {
-          const font = await new Promise((resolve) => page.commonObjs.get(fn, resolve));
-          const name = (font && font.name) || '';
-          if (!styleIsItalic[fn]) {
-            styleIsItalic[fn] = (font && font.italic === true) || ITALIC_RE.test(name);
-          }
-          if (!styleIsBold[fn]) {
-            styleIsBold[fn] = (font && font.bold === true) || BOLD_RE.test(name);
-          }
-        } catch {
-          // 拿不到 font 物件 → 維持 false
-        }
-      }
+      refineFontStyleFlags(page.commonObjs, styleIsItalic, styleIsBold, ITALIC_RE, BOLD_RE);
     } catch (_) {
       // operatorList 失敗不影響其他
     }
@@ -328,7 +346,10 @@ async function extractRawDoc(pdfDoc, file, onProgress, options) {
       // 5° 容忍值涵蓋數值雜訊;synthetic italic 的 skew 在 m[2],不受此條件影響。
       // 已知限制:RTL(item.dir === 'rtl')的 dir 欄位有抽但下游尚未消費,
       // RTL 文字仍按 LTR bbox 處理
-      if (Math.abs(m[1]) > Math.abs(m[0]) * 0.09) {
+      // 倒置 180° / 水平鏡像的 run(m[0] ≤ 0):斜率一樣 ≈ 0 會通過上面的檢查,但字是從基準點
+      // 往左長(倒置時還往下長),水平公式算出的 bbox 整個落在文字的另一側 → 同樣丟棄。
+      // 有 /Rotate 屬性的頁面不受影響(viewport.transform 已把整頁轉正,m[0] 為正)
+      if (Math.abs(m[1]) > Math.abs(m[0]) * 0.09 || m[0] <= 0) {
         droppedRotated++;
         continue;
       }

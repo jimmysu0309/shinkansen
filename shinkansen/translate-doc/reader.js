@@ -30,6 +30,35 @@ const READER_RENDER_SCALE = 1.5;
 const READER_ZOOM_MIN = 0.25;
 const READER_ZOOM_MAX = 2.0;
 
+// ---- canvas 解析度隨縮放調整 ----
+// 每張 canvas 原本固定以 READER_RENDER_SCALE（× 裝置像素比）rasterize，不管畫面上實際顯示多大。
+// iPad 直立時自動縮到約 43%，等於每張 canvas 的像素是顯示所需的 5 倍多；A4 40 頁捲到中段
+// 常駐 24 張共約 413 MB，接近 iOS 對單一分頁的記憶體上限。
+// 改成依目前縮放決定解析度，並保留 READER_RENDER_HEADROOM 倍的餘裕：使用者用雙指把畫面
+// 放大到 1.5 倍以內仍然清楚（頁面沒有禁用雙指縮放）。縮放 ≥ 約 67% 時與原本完全相同。
+// 43% 縮放時每張 canvas 的像素約為原本的 42%（上述情境約 172 MB）。
+const READER_RENDER_HEADROOM = 1.5;
+// 已畫好的頁面在縮放變動後要不要重畫：需要的解析度比現有的高（放大後會糊）一定重畫；
+// 低於現有的 READER_RERENDER_SHRINK_RATIO 倍才重畫來釋放記憶體，小幅縮小不值得重畫一輪
+const READER_RERENDER_SHRINK_RATIO = 0.8;
+
+/**
+ * 目前縮放下 canvas 該用的解析度係數（1 = READER_RENDER_SCALE 全解析度）。
+ * @param {number} zoom 閱讀器縮放（1 = 100%）
+ */
+export function renderFactorForZoom(zoom) {
+  const z = Number(zoom);
+  if (!Number.isFinite(z) || z <= 0) return 1;
+  return Math.min(1, z * READER_RENDER_HEADROOM);
+}
+
+/** 已用 renderedFactor 畫好的頁面，在需要 neededFactor 時要不要重畫。 */
+export function needsRerenderForFactor(renderedFactor, neededFactor) {
+  if (!(renderedFactor > 0)) return false;
+  if (neededFactor > renderedFactor + 1e-6) return true;
+  return neededFactor < renderedFactor * READER_RERENDER_SHRINK_RATIO;
+}
+
 /**
  * 開檔自動縮放：直立視窗（高 > 寬）且 100% 時頁面放不下欄寬，回傳剛好塞滿欄寬的縮放比例；
  * 其餘情況回 null（維持呼叫端給的縮放）。橫放與一般電腦視窗刻意不縮——100% 超出欄寬時照舊左右捲。
@@ -175,9 +204,23 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
     const pdf = meta.side === 'left' ? originalPdfDoc : translatedPdfDoc;
     const canvas = pageEl.querySelector('canvas');
     if (!pdf || !canvas) return;
+    const factor = renderFactorForZoom(currentZoom);
+    const scale = READER_RENDER_SCALE * factor;
     try {
-      await renderPageToCanvas(pdf, meta.idx, canvas, READER_RENDER_SCALE);
+      if (canvas.width > 0) {
+        // 這張 canvas 上已有內容（縮放後換解析度、或譯文 PDF 換新後重畫）：先畫到暫存 canvas，
+        // 畫完再一次換上。直接在原 canvas 上重畫的話，重設尺寸到畫完之間整頁是空白的
+        const tmp = document.createElement('canvas');
+        await renderPageToCanvas(pdf, meta.idx, tmp, scale);
+        canvas.width = tmp.width;
+        canvas.height = tmp.height;
+        canvas.getContext('2d').drawImage(tmp, 0, 0);
+        tmp.width = 0; tmp.height = 0;
+      } else {
+        await renderPageToCanvas(pdf, meta.idx, canvas, scale);
+      }
       meta.rendered = true;
+      meta.factor = factor;
     } catch (err) {
       console.error('[Shinkansen] reader render page failed', meta.idx, err);
     }
@@ -372,6 +415,12 @@ export async function renderReader(doc, originalPdfDoc, originalArrayBuffer, ori
       sync.destroy();
       sync = setupScrollSync(originalCol, translatedCol);
       sync.setEnabled(syncEnabled);
+      // 已畫好的頁面解析度不合新縮放的 → 重畫（放大後補足清晰度 / 大幅縮小後釋放記憶體）。
+      // 還沒畫的頁面進可視區時自然會用新縮放畫
+      const needed = renderFactorForZoom(z);
+      for (const [pageEl, m] of pageMeta) {
+        if (m.rendered && needsRerenderForFactor(m.factor, needed)) enqueueRender(pageEl, true);
+      }
       return z;
     },
     getZoom() { return currentZoom; },

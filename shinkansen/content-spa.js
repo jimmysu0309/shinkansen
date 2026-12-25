@@ -415,13 +415,10 @@
     SK.sendLog('info', 'spa', 'SPA observer started');
   };
 
-  // v1.8.14: 把 STATE.translatedHTML 與 STATE.translationCache 的元素全部 observe,
-  // IO callback 維護 guardVisibleSet。
+  // v1.8.14: 把 STATE.translatedHTML 的元素全部 observe,IO callback 維護 guardVisibleSet。
   // 讀 guardVisibleSet 的只有 innerHTML 軌的 sweep（runContentGuardHtml）；雙語軌
-  // （runContentGuardDual）直接走整張 STATE.translationCache、不看這個子集。translationCache
-  // 的元素進了子集後，innerHTML 軌拿它查 STATE.translatedHTML 查不到就跳過——訂閱它們目前
-  // 沒有作用（只讓 _spaDebug 的 guardVisibleSetSize 在雙語頁不為 0，有 spec 拿它當「guard 已就緒」
-  // 的訊號）。要拿掉得連 content-inject.js 雙語路徑的 SK._guardObserveEl 呼叫與那些 spec 一起改
+  // （runContentGuardDual）直接走整張 STATE.translationCache、不看這個子集，所以雙語注入的
+  // 元素（STATE.translationCache 的 key）不訂閱——訂閱了也沒有人讀，只是白佔 IO 的觀察名額
   function initGuardIntersectionObserver() {
     if (guardIntersectionObserver) return;
     if (typeof IntersectionObserver === 'undefined') return; // Safari 舊版 fallback
@@ -436,11 +433,6 @@
     if (STATE.translatedHTML) {
       for (const el of STATE.translatedHTML.keys()) {
         if (el.isConnected) guardIntersectionObserver.observe(el);
-      }
-    }
-    if (STATE.translationCache) {
-      for (const el of STATE.translationCache.keys()) {
-        if (el && el.isConnected) guardIntersectionObserver.observe(el);
       }
     }
   }
@@ -603,6 +595,38 @@
     }
   };
 
+  // 「把先前存下的譯後 HTML 寫進一個全新的元素」的單一實作。兩條零 API 重用路徑共用：
+  //   - spaByTextReuse：rescan 收到的新元素，文字命中 byText cache
+  //   - reapplyOnDetachReattach：mutation 裡「移除已譯元素 + 加入同文字新元素」的配對
+  // 兩條各寫一份時防護會 drift（後者曾漏掉前三項），所以防護只寫在這裡：
+  //   1. 框架管理中的元素不直接寫 innerHTML（會把框架掛著的子節點換成孤兒，之後的更新對不上）
+  //      → 回 'framework'，由呼叫端丟回正常翻譯路徑（那條路徑對這類元素走 nodeValue 改寫 / dual；
+  //      譯文有背景快取，不會重新計費）
+  //   2. 覆寫前先快照原文（含 lang / font-family）——此刻 el 顯示的正是新掛上的原文。少這步的話
+  //      restorePage / resetForSpaNavigation 以 STATE.originalHTML 為迭代源，重用注入的元素
+  //      不在其中 → 按還原後殘留殭屍譯文段
+  //   3. 祖先若也在 translatedHTML（外層段落同時被收成單元），它的 baseline 還是寫入前的內容，
+  //      不刷新的話下一輪 Guard 會拿舊 baseline 把這裡沖回原文
+  //   4. 新元素進 Guard 的 IO 訂閱
+  // 回傳 'ok' | 'framework' | 'error'（innerHTML 寫入失敗，罕見，例如 contenteditable 父限制）
+  function applySavedTranslationTo(el, savedHTML, originalText) {
+    if (SK.isFrameworkManaged?.(el)) return 'framework';
+    try {
+      SK.snapshotOnce?.(el);
+      // AMO source review: savedHTML 來自 STATE.translatedHTML / STATE.translatedHTMLByText(本 extension
+      // 自存的 inject 後 innerHTML),無 user input 流入。see BUILD-FIREFOX.md §innerHTML
+      el.innerHTML = savedHTML;
+      el.setAttribute('data-shinkansen-translated', '1');
+      STATE.translatedHTML.set(el, savedHTML);
+      STATE.originalText?.set?.(el, originalText);
+      SK.refreshAncestorSavedHTML?.(el);
+      SK._guardObserveEl?.(el);
+      return 'ok';
+    } catch (_) {
+      return 'error';
+    }
+  }
+
   // SPA observer rescan 收進的 newUnits 預檢:對 element unit 用 textContent 查 byText cache,
   // 命中 → reuse 既有譯文 inject + 加 attribute + 補 STATE.translatedHTML,從 newUnits 移除。
   // fragment unit 暫不適用(by-text key 對應 fragment 文字而非 el.textContent,
@@ -626,33 +650,17 @@
       const text = (unit.el.textContent || '').trim();
       const savedHTML = STATE.translatedHTMLByText.get(text);
       if (!savedHTML) { remaining.push(unit); continue; }
-      // 框架管理中的元素不直接寫 innerHTML（會把框架掛著的子節點換成孤兒，之後的更新對不上）：
-      // 丟回正常翻譯路徑，那條路徑對這類元素走 nodeValue 改寫 / dual；譯文有背景快取，不會重新計費
-      if (SK.isFrameworkManaged?.(unit.el)) { remaining.push(unit); continue; }
+      // 寫入與防護（框架管理中的元素不寫、先快照原文、刷新祖先 baseline）見 applySavedTranslationTo
+      const outcome = applySavedTranslationTo(unit.el, savedHTML, text);
+      // 框架管理中的元素 → 丟回正常翻譯路徑
+      if (outcome === 'framework') { remaining.push(unit); continue; }
       // LRU touch:命中即重插,讓熱 entry(virtualization 反覆 remount 的段)
       // 不被容量淘汰(review B8)
       STATE.translatedHTMLByText.delete(text);
       STATE.translatedHTMLByText.set(text, savedHTML);
-      try {
-        // 覆寫前先快照原文——此刻 el 顯示的正是 remount 後的原文。少這步的話
-        // restorePage / resetForSpaNavigation 都以 STATE.originalHTML 為迭代源，
-        // reuse 注入的元素不在其中 → 按還原後殘留殭屍譯文段
-        SK.snapshotOnce?.(unit.el);
-        // AMO source review: savedHTML 來自 STATE.translatedHTMLByText(本 extension 自存
-        // 的 inject 後 innerHTML),無 user input 流入。see BUILD-FIREFOX.md §innerHTML
-        unit.el.innerHTML = savedHTML;
-        unit.el.setAttribute('data-shinkansen-translated', '1');
-        STATE.translatedHTML.set(unit.el, savedHTML);
-        STATE.originalText?.set?.(unit.el, text);
-        // 祖先若也在 translatedHTML（外層段落同時被收成單元），它的 baseline 還是 reuse 前的內容，
-        // 不刷新的話下一輪 Guard 會拿舊 baseline 把這裡沖回原文
-        SK.refreshAncestorSavedHTML?.(unit.el);
-        SK._guardObserveEl?.(unit.el);
-        reused.push(unit);
-      } catch (_) {
-        // innerHTML write 失敗(罕見,例如 contenteditable 父限制)→ 丟回 remaining 走正常翻譯
-        remaining.push(unit);
-      }
+      // innerHTML write 失敗 → 丟回 remaining 走正常翻譯
+      if (outcome === 'ok') reused.push(unit);
+      else remaining.push(unit);
     }
     return { reused, remaining };
   };
@@ -915,6 +923,31 @@
     return !!(rec.plain && SK.tryInjectNodeValueMutate?.(el, rec.plain, []));
   }
 
+  // ─── nv 重套判準與動作（單一實作）──────────────────────
+  // 每秒 sweep（runContentGuardNvMutate）與 mutation 驅動的 A4
+  //（detectAndUnmarkExpandedNodeValueMutate）都要回答同一個問題：「這個 nv 注入的元素現在顯示的是
+  // 原文嗎？是的話把存下的譯文原地重套」。判準與動作只寫在這兩個函式，兩條路徑不各自組條件。
+  // 兩條路徑「刻意不同」的部分留在各自的呼叫端：
+  //   - 健康譯文守門（nvBackupIntact / nvTextEqualsPlain）只有 sweep 有——A4 必須先有 trigger
+  //    （框架真的動過 DOM）才會走到重套，且 Path C / D 的觸發態 backup 可能仍完好，加了會搶走
+  //     那兩條的設計語意
+  //   - 「backup 全 detach」只有 sweep 當成介入條件之一（A4 以 Path E 的 trigger 表達同一件事）
+  //   - 重套失敗後怎麼收（sweep 的暫停模式放回舊 backup；其餘走 unmark 重翻）
+  // 判準：元素現在的可見文字回到原文——整段等於原文（nvRevertedToOrigText，不依賴 backup），
+  // 或含有某個 backup 節點的原文值且沒有明顯變長（nvMutateRevertedToOriginal，涵蓋部分還原）
+  function nvShowsOriginal(backup, origText, curText) {
+    return nvRevertedToOrigText(origText, curText) || nvMutateRevertedToOriginal(backup, origText, curText);
+  }
+  // 動作：先清掉 stale backup（讓 tryInjectNodeValueMutate 以「現在的原文 node」重建新 refs），
+  // 重套成功就補回兩個標記。失敗時 backup 已清，呼叫端自行決定放回或走 unmark
+  function nvReapplyInPlace(el, saved) {
+    STATE.nodeValueMutateBackup.delete(el);
+    if (!nvReapplySaved(el, saved)) return false;
+    el.setAttribute('data-shinkansen-nodevalue-mutated', '1');
+    el.setAttribute('data-shinkansen-translated', '1');
+    return true;
+  }
+
   function runContentGuardNvMutate(ignoreViewport, reapplyOnly) {
     if (!STATE.nodeValueMutateBackup || STATE.nodeValueMutateBackup.size === 0) return 0;
     let reapplied = 0;
@@ -933,33 +966,28 @@
       if (nvBackupIntact(backup)
           || (savedTranslation && nvTextEqualsPlain(curText, savedTranslation.plain))) continue;
       const allDetached = backup.every(entry => !entry?.node?.isConnected);
-      // reverted:譯文被 framework 打回原文(全部或部分,不論換新 node / reset nodeValue /
+      // showsOriginal:譯文被 framework 打回原文(全部或部分,不論換新 node / reset nodeValue /
       // 只重繪部分節點)。取代原本只認「backup 全 detach」的判準——後者漏掉多 text node
       // 元素被「部分重繪 / reuse-node reset」打回原文的形(2026-07-02 NYT figcaption 實測)。
-      const reverted = nvMutateRevertedToOriginal(backup, origText, curText);
-      // v2.0.57(洞 3):revertedToOrig 完全不依賴 backup refs / 值——backup 在多輪
-      // 重建後 originalValue 可能 stale(見 nvRevertedToOrigText 註解),只靠上兩個
-      // 判準會永久跳過「畫面已回到原文」的元素。
-      const revertedToOrig = nvRevertedToOrigText(origText, curText);
-      // 介入條件:framework 換過整批 node(allDetached)或元素顯示出原文(reverted /
-      // revertedToOrig)。健康譯文(沒被框架動過、顯示中文)皆不成立 → 跳過維持 no-op。
+      // v2.0.57(洞 3):其中「整段等於原文」那一半完全不依賴 backup refs / 值——backup 在多輪
+      // 重建後 originalValue 可能 stale(見 nvRevertedToOrigText 註解),只靠 backup 的判準會
+      // 永久跳過「畫面已回到原文」的元素。判準本體見 nvShowsOriginal（與 A4 共用）
+      const showsOriginal = nvShowsOriginal(backup, origText, curText);
+      // 介入條件:framework 換過整批 node(allDetached)或元素顯示出原文(showsOriginal)。
+      // 健康譯文(沒被框架動過、顯示中文)皆不成立 → 跳過維持 no-op。
       // 「全 detach + 內容換新(非還原)」落到下方 path 2 unmark 重翻;
-      // 「部分 detach + 展開新內容(X show-more)」三判準皆 false → 跳過,交給 A4。
-      if (!allDetached && !reverted && !revertedToOrig) continue;
+      // 「部分 detach + 展開新內容(X show-more)」兩者皆 false → 跳過,交給 A4。
+      if (!allDetached && !showsOriginal) continue;
       if (!ignoreViewport) {
         const rect = el.getBoundingClientRect();
         if (rect.bottom < -500 || rect.top > window.innerHeight + 500) continue;
       }
       if (!nvGuardTryIntervene(el)) continue;
 
-      if (savedTranslation && (reverted || revertedToOrig)) {
-        // 路徑 1:譯文被打回原文 → 重套譯文。先清 stale backup 讓
-        // tryInjectNodeValueMutate 以「現在的原文 node」重建 backup(新 refs)。
+      if (savedTranslation && showsOriginal) {
+        // 路徑 1:譯文被打回原文 → 重套譯文（nvReapplyInPlace 會先清 stale backup）
         const prevBackup = STATE.nodeValueMutateBackup.get(el);
-        STATE.nodeValueMutateBackup.delete(el);
-        if (nvReapplySaved(el, savedTranslation)) {
-          el.setAttribute('data-shinkansen-nodevalue-mutated', '1');
-          el.setAttribute('data-shinkansen-translated', '1');
+        if (nvReapplyInPlace(el, savedTranslation)) {
           reapplied++;
           continue;
         }
@@ -1135,6 +1163,13 @@
   }
   // 測試 seam：佇列長度與是否已排程（唯讀）
   SK._deferredRestoreDebug = () => ({ queued: _deferredRestoreQueue.length, scheduled: _deferredRestoreScheduled });
+  // 自己注入的雙語 wrapper（或 wrapper 內的節點）不是頁面的新內容。不排除的話，每輪雙語注入
+  // 都會被當成「有新內容」多排一次整頁 rescan（collectParagraphs 走完整頁才發現沒有東西可收）
+  const _WRAPPER_TAG_UPPER = SK.TRANSLATION_WRAPPER_TAG.toUpperCase();
+  function isOwnDualWrapperNode(n) {
+    return n.nodeType === Node.ELEMENT_NODE &&
+      (n.tagName === _WRAPPER_TAG_UPPER || !!n.closest?.(SK.TRANSLATION_WRAPPER_TAG));
+  }
   function onSpaObserverMutations(mutations) {
     _dbgMutationBatchesSeen++;
     // v1.10.65: JRead 閱讀模式期間讓位（同 runContentGuard）——不 stopSpaObserver、
@@ -1181,6 +1216,7 @@
         if (n.nodeType !== Node.ELEMENT_NODE) continue;
         if ((n.textContent || '').trim().length <= 10) continue;
         if (n.hasAttribute('data-shinkansen-translated')) continue; // 框架重掛已譯節點交給 guard
+        if (isOwnDualWrapperNode(n)) continue; // 自己注入的雙語 wrapper 不是晚載內容
         if (_scopedRescanRoots.size >= SCOPED_RESCAN_MAX_ROOTS) break;
         SK.refreshAncestorSavedHTML?.(n); // guard baseline 吸收 append,rAF restore 不沖掉
         _scopedRescanRoots.add(n);
@@ -1200,6 +1236,7 @@
       !(m.target.nodeType === 1 && m.target.closest?.('.ytp-caption-window-container, .ytp-caption-segment')) &&
       Array.from(m.addedNodes).some(n =>
         n.nodeType === Node.ELEMENT_NODE && n.textContent.trim().length > 10 &&
+        !isOwnDualWrapperNode(n) &&
         !n.classList?.contains('ytp-caption-segment') &&
         !n.closest?.('.ytp-caption-window-container')
       )
@@ -1425,15 +1462,12 @@
         const _saved = STATE.nvMutateTranslation?.get?.(el);
         const _cur = (el.textContent || '').trim();
         const _backupNow = STATE.nodeValueMutateBackup.get(el);
-        // v2.0.57(洞 3):判準與停損跟 runContentGuardNvMutate 對齊——
-        // nvRevertedToOrigText 不依賴 backup 值;nvGuardTryIntervene 滾動停損。
+        // 判準、動作與停損都跟 runContentGuardNvMutate 共用同一份
+        //（nvShowsOriginal / nvReapplyInPlace / nvGuardTryIntervene 滾動停損）
         if (_saved && _backupNow
-            && (nvRevertedToOrigText(origText, _cur) || nvMutateRevertedToOriginal(_backupNow, origText, _cur))
+            && nvShowsOriginal(_backupNow, origText, _cur)
             && nvGuardTryIntervene(el)) {
-          STATE.nodeValueMutateBackup.delete(el);
-          if (nvReapplySaved(el, _saved)) {
-            el.setAttribute('data-shinkansen-nodevalue-mutated', '1');
-            el.setAttribute('data-shinkansen-translated', '1');
+          if (nvReapplyInPlace(el, _saved)) {
             SK.sendLog?.('info', 'spa', `detect-expanded-nv-mutate: reapplied translation (was ${trigger})`);
             continue;
           }
@@ -1550,30 +1584,48 @@
     }
     if (removedTrans.length === 0 || addedAll.length === 0) return;
     let restored = 0;
+    let frameworkSkipped = 0;
     for (const r of removedTrans) {
       for (const added of addedAll) {
         const addedText = (added.textContent || '').trim();
         if (addedText !== r.originalText) continue;
-        try {
-          // AMO source review: r.savedHTML 來自 STATE.translatedHTML(本 extension 自存),無 user input。
-          added.innerHTML = r.savedHTML;
-        } catch (_) { continue; }
-        added.setAttribute('data-shinkansen-translated', '1');
-        STATE.translatedHTML.delete(r.el);
-        STATE.translatedHTML.set(added, r.savedHTML);
-        STATE.originalText.delete(r.el);
-        STATE.originalText.set(added, r.originalText);
-        if (STATE.originalHTML.has(r.el)) {
+        // 已被別條路徑處理過（同批 mutation 內另一個 removed 配到同一個 added）不重寫
+        if (added.hasAttribute('data-shinkansen-translated')) continue;
+        // 原文 HTML 沿用舊元素當初的快照（先放好，applySavedTranslationTo 內的 snapshotOnce 不會覆蓋）；
+        // lang / font-family 由 snapshotOnce 讀新元素自己的現況——新元素沒被套過譯文語系樣式
+        const hadOriginalHTML = STATE.originalHTML.has(added);
+        if (!hadOriginalHTML && STATE.originalHTML.has(r.el)) {
           STATE.originalHTML.set(added, STATE.originalHTML.get(r.el));
-          STATE.originalHTML.delete(r.el);
         }
-        SK._guardObserveEl?.(added);
+        // 寫入與防護與 by-text 重用共用同一份（見 applySavedTranslationTo）
+        const outcome = applySavedTranslationTo(added, r.savedHTML, r.originalText);
+        if (outcome !== 'ok') {
+          if (!hadOriginalHTML) STATE.originalHTML.delete(added);
+          if (outcome === 'framework') {
+            // 框架管理中的新元素不直接寫：交給接下來的 rescan 走正常翻譯路徑。這段文字剛翻過、
+            // 還在「近期已翻」名單內，不拿掉的話 rescan 會把它濾掉，新元素停在原文
+            spaObserverSeenTexts.delete(r.originalText);
+            const visible = (added.innerText || '').trim();
+            if (visible) spaObserverSeenTexts.delete(visible);
+            frameworkSkipped++;
+          }
+          continue;
+        }
+        // 舊元素已離開 DOM，四張以元素為 key 的表一起交接，不留孤兒 entry
+        STATE.translatedHTML.delete(r.el);
+        STATE.originalText.delete(r.el);
+        STATE.originalHTML.delete(r.el);
+        STATE.originalLang?.delete?.(r.el);
+        STATE.originalFontFamily?.delete?.(r.el);
         restored++;
         break;
       }
     }
     if (restored > 0) {
       SK.sendLog('info', 'guard', `reapply on detach+reattach: ${restored} segments`);
+    }
+    if (frameworkSkipped > 0) {
+      SK.sendLog('info', 'guard', `reapply on detach+reattach: ${frameworkSkipped} framework-managed segments left to rescan`);
     }
   }
   SK._reapplyOnDetachReattach = reapplyOnDetachReattach;

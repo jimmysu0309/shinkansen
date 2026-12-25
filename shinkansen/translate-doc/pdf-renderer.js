@@ -46,6 +46,9 @@
 
 import * as pdfjsLib from '../lib/vendor/pdfjs/pdf.min.mjs';
 import { TRANSLATABLE_TYPES } from './block-types.js';
+import { docExtRegex } from './doc-kinds.js';
+
+const PDF_EXT_RE = docExtRegex(['pdf']);
 import { pageMayHaveColoredBackground } from './pdf-oplist.js';
 import { loadRemoteFontForLanguage, remoteFontKeyFor } from '../lib/font-loader.js';
 import { getSettings } from '../lib/storage.js';
@@ -260,7 +263,7 @@ export async function buildBilingualPdf(originalArrayBuffer, layoutDoc, options 
 
   onProgress({ stage: 'saving' });
   const pdfBytes = await newDoc.save();
-  const baseName = (layoutDoc.meta.filename || 'document').replace(/\.pdf$/i, '');
+  const baseName = (layoutDoc.meta.filename || 'document').replace(PDF_EXT_RE, '');
   const filename = `${baseName}-shinkansen.pdf`;
   // fontFallback：需要遠端字型（zh-CN / ja / ko）但抓不到、退回內建 TC——呼叫端提示使用者
   return { bytes: pdfBytes, filename, byteLength: pdfBytes.byteLength, fontSource: fontSel.source, fontFallback: fontSel.fallback };
@@ -324,7 +327,7 @@ export function resolveOverlayMeta(extracted, layoutPage) {
 export async function downloadBilingualPdf(originalArrayBuffer, layoutDoc, options = {}) {
   let result;
   if (options.prebuiltBytes) {
-    const baseName = (layoutDoc.meta.filename || 'document').replace(/\.pdf$/i, '');
+    const baseName = (layoutDoc.meta.filename || 'document').replace(PDF_EXT_RE, '');
     result = {
       bytes: options.prebuiltBytes,
       filename: `${baseName}-shinkansen.pdf`,
@@ -761,48 +764,43 @@ function fitSegmentsToBox(segments, fontRegular, fontBold, originalFontSize, cur
     if (r) return r;
   }
 
-  // Phase A: 原 box,scale 0.95 → 0.7(scale 1.0 已在 Phase 0 試過)
-  for (const scale of PHASE_A_SCALES) {
-    if (scale === 1.0) continue;
-    const r = tryFit(box, scale);
+  // 同一個 box 依序試一組縮放倍率，第一個塞得下的就用（Phase A～D 共用，各 phase 只差
+  // 「哪個 box、哪組倍率、哪個行距」）
+  const fitScales = (b, scales, skip = lineSkipRatio) => {
+    for (const scale of scales) {
+      const r = tryFit(b, scale, skip);
+      if (r) return r;
+    }
+    return null;
+  };
+  // scale 1.0 已在 Phase 0 試過所有 box variant，Phase A / B / C 只試 0.95 → 0.7
+  const shrinkScales = PHASE_A_SCALES.filter((scale) => scale !== 1.0);
+
+  // Phase A：原 box 縮字
+  // Phase B：往下擴 box 再縮字
+  // Phase C：再往右擴 box 再縮字（疊在 Phase B 擴過的 box 上；順序「下優先於右」見上方 variants 註解）
+  // 擴過的 box 塞不下也保留，後面的 phase 以擴過的 box 繼續
+  const growSteps = [
+    null,
+    canExpandDown ? (b) => ({ ...b, y1: expandedBottom }) : false,
+    canExpandRight ? (b) => ({ ...b, x1: expandedRight }) : false,
+  ];
+  for (const grow of growSteps) {
+    if (grow === false) continue;
+    if (grow) box = grow(box);
+    const r = fitScales(box, shrinkScales);
     if (r) return r;
-  }
-
-  // Phase B: 擴 box 往下,scale 0.95 → 0.7
-  if (canExpandDown) {
-    const expanded = { ...box, y1: expandedBottom };
-    for (const scale of PHASE_A_SCALES) {
-      if (scale === 1.0) continue;
-      const r = tryFit(expanded, scale);
-      if (r) return r;
-    }
-    box = expanded;
-  }
-
-  // Phase C: 擴 box 往右,scale 0.95 → 0.7
-  if (canExpandRight) {
-    const expanded = { ...box, x1: expandedRight };
-    for (const scale of PHASE_A_SCALES) {
-      if (scale === 1.0) continue;
-      const r = tryFit(expanded, scale);
-      if (r) return r;
-    }
-    box = expanded;
   }
 
   // Phase C2: 收行距（1.3 → 1.15），每個行距各試 scale 1.0 → 0.7（先保字級再縮）
   for (const skip of tightSkips) {
-    for (const scale of PHASE_A_SCALES) {
-      const r = tryFit(box, scale, skip);
-      if (r) return r;
-    }
+    const r = fitScales(box, PHASE_A_SCALES, skip);
+    if (r) return r;
   }
 
   // Phase D: 繼續縮(極端 case)，用最緊行距
-  for (const scale of PHASE_D_SCALES) {
-    const r = tryFit(box, scale, tightestSkip);
-    if (r) return r;
-  }
+  const rD = fitScales(box, PHASE_D_SCALES, tightestSkip);
+  if (rD) return rD;
 
   // fallback：用 MIN_SCALE + 最緊行距算一次，仍塞不下時標 overflow——drawText loop 會在最後
   // 一行可見行結尾畫「…」，其餘行以隱形文字模式（Tr 3）畫在框內：畫面誠實標示截斷、不疊字，

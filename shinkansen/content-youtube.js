@@ -40,7 +40,7 @@
     const YT = SK.YT;
     const maxMs = YT.rawSegments.length > 0
       ? YT.rawSegments[YT.rawSegments.length - 1].startMs : 0;
-    const video   = YT.videoEl || document.querySelector('video');
+    const video   = YT.videoEl || _getVideoEl();
     // 播放位置一律走 _contentTimeMs（廣告中 / 沒有 video → null）
     const nowMs   = _contentTimeMs(video);
     const curS    = nowMs != null ? (nowMs / 1000).toFixed(1) : '—';
@@ -719,7 +719,7 @@
   // 與 timeupdate 兩處守了廣告，其餘（字幕資料到達、拖進度條、CC 重開、清快取、批次大小）
   // 都拿廣告的時間去算，片頭廣告期間字幕資料一到就翻錯視窗，廣告結束後正片開頭反而沒譯文。
   // video 參數：不傳 = 目前掛監聽的 video，沒有就找頁面上的；明確傳 null = 視為沒有 video
-  function _contentTimeMs(video = SK.YT.videoEl || document.querySelector('video')) {
+  function _contentTimeMs(video = SK.YT.videoEl || _getVideoEl()) {
     if (!video) return null;
     if (_isAdPlaying()) return null;
     const t = Number(video.currentTime);
@@ -791,9 +791,54 @@
   // mweb(m.youtube.com)CC control bridge 呼叫:沒有 .ytp-subtitles-button 可點,
   // 改走 MAIN world 的 #movie_player captions module API(content-youtube-main.js)。
   // 回傳 { op, ok, ccOn, error };bridge 沒回(理論上不會)以 timeout 保底。
-  async function _ccControlViaBridge(op, timeoutMs = 2000) {
-    const res = await bridgeRequest('shinkansen-yt-cc-control', 'shinkansen-yt-cc-control-result', { op }, timeoutMs);
+  // extra：隨請求多帶的欄位（目前只有 enable 用的 track，見 _pickTrackForCcEnable）
+  async function _ccControlViaBridge(op, timeoutMs = 2000, extra) {
+    const res = await bridgeRequest('shinkansen-yt-cc-control', 'shinkansen-yt-cc-control-result', { op, ...(extra || {}) }, timeoutMs);
     return res || { op, ok: false, error: 'bridge-timeout' };
+  }
+
+  // ─── player response 查詢：單一入口 ───────────────────────────
+  // 向 MAIN world（content-youtube-main.js）要目前影片的字幕軌 / 音軌資訊，並把「這份回應是不是
+  // 目前網址這支影片的」一併判好。原本選軌與「有沒有字幕」的早期判定各寫一套查詢，判斷回應
+  // 新不新鮮的條件也各寫各的。這裡只查一次、只回事實，要不要重查由呼叫端決定（本函式不重查）：
+  //   responded    — bridge 有沒有回（timeoutMs 內沒回 = false；非 YouTube 的測試頁沒有 bridge）
+  //   available    — 播放器的 player response 讀不讀得到
+  //   videoIdState — 'match'（與網址的影片相同）/ 'mismatch'（SPA 換片或廣告期間拿到別支影片的
+  //                  資料）/ 'unknown'（任一邊取不到影片 id）
+  // 兩個呼叫端對 'unknown' 的取捨不同，刻意保留：選軌只擋 'mismatch'（取不到 id 時照用）；
+  // 「沒有字幕」的判定影響較大（會彈提示並停止催字幕），必須 'match' 才採信。
+  async function _queryPlayerResponse(timeoutMs) {
+    const detail = await bridgeRequest('shinkansen-yt-query-player-response', 'shinkansen-yt-player-response', null, timeoutMs);
+    const currentVideoId = getVideoIdFromUrl();
+    const videoIdState = !(detail && detail.videoId && currentVideoId) ? 'unknown'
+      : (detail.videoId === currentVideoId ? 'match' : 'mismatch');
+    return {
+      detail,
+      responded: !!detail,
+      available: !!(detail && detail.playerResponseAvailable),
+      videoIdState,
+      currentVideoId,
+    };
+  }
+  SK._ytQueryPlayerResponse = _queryPlayerResponse;   // regression spec 用
+
+  // 自動開 CC 時該開哪一條軌：用與啟動時相同的選軌規則（_chooseBestCaptionTrack）算一次，
+  // 交給 MAIN world 的 enable。回 null = 不指定（沿用「第一條可用軌」）：使用者關掉了
+  // 「優先使用原始字幕軌」、拿不到可信的 player response、或選軌規則沒有結論。
+  async function _pickTrackForCcEnable() {
+    if (SK.YT.config?.preferOriginalTrack === false) return null;
+    try {
+      const q = await _queryPlayerResponse(1500);
+      if (!q.available || q.videoIdState === 'mismatch') return null;
+      const { targetLanguage } = await browser.storage.sync.get('targetLanguage');
+      const decision = _chooseBestCaptionTrack(
+        q.detail.captionTracks, null, SK.resolveTargetLanguage(targetLanguage), _chooserHintsFrom(q.detail));
+      const t = decision && decision.track;
+      if (!t || !t.languageCode) return null;
+      return { languageCode: t.languageCode, kind: t.kind || '' };
+    } catch (_) {
+      return null;
+    }
   }
 
   // auto-CC 有界重試：CC 操作可能落在廣告播放期間（SPA 切片 / 初載都可能先跑
@@ -854,7 +899,7 @@
   const POPUP_WAIT_MAX_MS = 60000;
 
   function _isPopupOpen() {
-    const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+    const player = _getPlayerRoot();
     const popups = [
       ...(player ? player.querySelectorAll('.ytp-popup') : []),
       ...document.querySelectorAll('tp-yt-iron-dropdown'),
@@ -949,9 +994,11 @@
           return;
         }
         SK.YT._autoCcToggled = true;
-        const res = await _ccControlViaBridge('enable');
+        const _enableTrack = await _pickTrackForCcEnable();
+        const res = await _ccControlViaBridge('enable', 2000, _enableTrack ? { track: _enableTrack } : null);
         SK.sendLog(res.ok ? 'info' : 'warn', 'youtube', 'forceSubtitleReload(api): auto-enable CC', {
           ok: res.ok, error: res.error || null,
+          wantLang: _enableTrack?.languageCode || null, wantKind: _enableTrack ? _enableTrack.kind : null,
         });
         _scheduleMwebCcRetry();
         return;
@@ -1722,29 +1769,37 @@
 
   SK._chooseBestCaptionTrack = _chooseBestCaptionTrack;
 
-  // 包裹 pure function 的 side-effectful wrapper:dispatch 兩條 bridge event,
-  // 處理 retry / timeout，在 'switch' / 'switch-to-native' 命中時實際呼叫 setOption。
-  // 回傳：'skip' / 'switch' / 'switch-to-native' / 'noop'（由 caller 決定接續行為）。
-  async function _runCaptionTrackChooser(targetLanguage) {
-    // Step 1:query player response bridge 拿 tracks + activeTrack
-    const detail = await bridgeRequest('shinkansen-yt-query-player-response', 'shinkansen-yt-player-response', null, 1500);
-    if (!detail || !detail.playerResponseAvailable) {
-      SK.sendLog('debug', 'youtube', 'chooser: bridge query failed / no player response', {});
-      return 'noop';
-    }
-    const currentVideoId = getVideoIdFromUrl();
-    if (detail.videoId && currentVideoId && detail.videoId !== currentVideoId) {
-      SK.sendLog('debug', 'youtube', 'chooser: videoId mismatch (stale)', { bridge: detail.videoId, url: currentVideoId });
-      return 'noop';
-    }
-
-    // Step 2：跑 pure function（hints：自動配音影片多條 ASR 時挑原音 ASR 用）
-    const hints = {
+  // player response bridge 的回應 → _chooseBestCaptionTrack 的 hints（自動配音影片多條 ASR 時
+  // 挑原音 ASR 用）。啟動時的選軌與自動開 CC 的選軌共用
+  function _chooserHintsFrom(detail) {
+    return {
       defaultCaptionTrackIndex: detail.defaultCaptionTrackIndex,
       originalAudioLang:        detail.originalAudioLang,
       originalAudioLangExplicit: detail.originalAudioLangExplicit,
       title:                    detail.title,
     };
+  }
+
+  // 包裹 pure function 的 side-effectful wrapper:dispatch 兩條 bridge event，在 'switch' /
+  // 'switch-to-native' 命中時實際呼叫 setOption。
+  // 查詢只做一次，不重查：bridge 沒回（1.5 秒）、player response 讀不到、或拿到的是別支影片的
+  // 資料，一律回 'noop'（這次啟動不選軌，沿用播放器目前的軌）。
+  // 回傳：'skip' / 'switch' / 'switch-to-native' / 'skip-source-is-target' / 'noop'（由 caller 決定接續行為）。
+  async function _runCaptionTrackChooser(targetLanguage) {
+    // Step 1:query player response bridge 拿 tracks + activeTrack
+    const q = await _queryPlayerResponse(1500);
+    const detail = q.detail;
+    if (!q.available) {
+      SK.sendLog('debug', 'youtube', 'chooser: bridge query failed / no player response', {});
+      return 'noop';
+    }
+    if (q.videoIdState === 'mismatch') {
+      SK.sendLog('debug', 'youtube', 'chooser: videoId mismatch (stale)', { bridge: detail.videoId, url: q.currentVideoId });
+      return 'noop';
+    }
+
+    // Step 2：跑 pure function
+    const hints = _chooserHintsFrom(detail);
     const decision = _chooseBestCaptionTrack(detail.captionTracks, detail.activeTrack, targetLanguage, hints);
     const asrCount = Array.isArray(detail.captionTracks) ? detail.captionTracks.filter(t => t.kind === 'asr').length : 0;
     SK.sendLog('info', 'youtube', 'caption track chooser', {
@@ -1802,6 +1857,19 @@
         || document.querySelector('.html5-video-player')
         || null;
   }
+
+  // 頁面上播放器的 <video>：單一取得點，與 _getPlayerRoot 同源——先在播放器根元素底下找，
+  // 找不到（播放器還沒掛上 / 根元素不含 video 的頁面結構）才退整頁第一個 <video>。
+  // 不可各處自己寫 document.querySelector('video')：頁面上可能不只一個 <video>（預覽播放器
+  // 等），整頁第一個不一定是 _getPlayerRoot 那個播放器的，會出現「廣告看這個播放器、
+  // 播放位置讀另一個 video」的不一致。
+  // 已掛監聽的 video 另有 SK.YT.videoEl；「有就用它、沒有才找」的地方寫
+  // SK.YT.videoEl || _getVideoEl()
+  function _getVideoEl() {
+    const root = _getPlayerRoot();
+    return (root && root.querySelector('video')) || document.querySelector('video');
+  }
+  SK._ytGetVideoEl = _getVideoEl;   // regression spec 用
 
   // 播放器正在播廣告：YouTube 在播放器根元素掛 ad-showing（廣告結束即移除）
   function _isAdPlaying() {
@@ -1950,7 +2018,7 @@
   }
 
   function _calcMaxLineChars() {
-    const video = document.querySelector('video');
+    const video = _getVideoEl();
     const fontSize = _readNativeCaptionFontSize() || 18;
     const videoWidth = (video && video.offsetWidth) || 800;
     // 中文字寬 ≈ fontSize(全形),英文字寬 ≈ fontSize × 0.55,中英混合平均 ≈ ×0.8
@@ -2402,7 +2470,7 @@
     // 空窗期:原生字幕元素暫時不在 DOM,沿用上次讀到的有效值(保住使用者字幕大小設定)
     if (_lastGoodCaptionFontSize > 0) return _lastGoodCaptionFontSize;
     // 從沒讀到過任何原生字幕(首次 fallback):才用 video 高度啟發式估一個
-    const video = document.querySelector('video');
+    const video = _getVideoEl();
     if (video && video.offsetHeight) return Math.round(video.offsetHeight * 0.045);
     return 18;
   }
@@ -2940,7 +3008,7 @@
 
   // 以當下真實狀態同步 track mode(冪等;teardown 後 track=disabled 不動)。
   function _syncIosFsTrackMode() {
-    const video = SK.YT.videoEl || document.querySelector('video');
+    const video = SK.YT.videoEl || _getVideoEl();
     if (!video) return;
     const list = video.textTracks;
     let track = null;
@@ -2959,7 +3027,7 @@
 
   function _refreshIosFsTrack() {
     if (!_isIOSSafari()) return;
-    const video = SK.YT.videoEl || document.querySelector('video');
+    const video = SK.YT.videoEl || _getVideoEl();
     if (!video || typeof video.addTextTrack !== 'function') return;
     try {
       _ensureIosFsCueStyle();
@@ -3007,7 +3075,7 @@
   // 停止時清掉我們的字幕軌 cue + 解綁全螢幕事件(TextTrack 本身無法移除,清空 cue
   // + mode='disabled' 即等同關閉)。
   function _teardownIosFsTrack() {
-    const video = SK.YT.videoEl || document.querySelector('video');
+    const video = SK.YT.videoEl || _getVideoEl();
     if (!video) return;
     try {
       if (_iosFsBeginHandler) video.removeEventListener('webkitbeginfullscreen', _iosFsBeginHandler);
@@ -3197,7 +3265,7 @@
     // 依 ytSubtitle.engine 路由：openai-compat → CUSTOM，其餘(含 google，因 Google MT
     // 不支援 JSON timestamp 模式) → Gemini ASR handler
     const _asrMsgType = SK.getSubtitleBatchType(SK.YT.config?.engine, true);
-    const res = await SK.safeSendMessage({
+    const res = await SK.sendSubtitleBatch({
       type: _asrMsgType,
       payload: {
         texts: [inputJson],
@@ -3210,7 +3278,7 @@
     const elapsed = Date.now() - _t0Window;
     if (batchApiMsRef) batchApiMsRef[batchIdx] = elapsed;
 
-    if (!res?.ok) throw new Error(SK.i18n.bgErrorMessage(res) || 'ASR translation failed');
+    if (!res?.ok) throw _batchFailure(res, SK.i18n.bgErrorMessage(res) || 'ASR translation failed');
     // 對齊 STREAMING_SEGMENT / flushOnTheFly 的防禦：session 已停或世代已換 → 丟棄結果
     if (!YT.active || _myGen !== (YT.captionSourceGen || 0)) {
       SK.sendLog('info', 'youtube', 'asr sub-batch result discarded (session changed)', {
@@ -3299,6 +3367,7 @@
     // 視窗成功——視窗內 unit 全是 captionMap 已有的 key（副歌 / 重複字幕）時 captionMap
     // size 不會長，靠 size 判斷會誤判失敗 → 永遠不進 translatedWindows → 每次 seek 重送。
     let _okBatches = 0;
+    let _stopAfterBatch0 = false;
     try {
       await _runAsrSubBatch(subBatches[0], 0, _t0, _batchApiMs);
       _okBatches++;
@@ -3306,8 +3375,15 @@
     } catch (err) {
       SK.sendLog('error', 'youtube', 'asr sub-batch 0 failed', { error: err.message });
       _notifyTranslationError(err.message);
+      _stopAfterBatch0 = _isPersistentBatchError(err);
     }
-    if (!YT.active) {
+    // 第 0 批是持續性錯誤 → 其餘子批不送（見 _isPersistentBatchError）
+    if (_stopAfterBatch0 && subBatches.length > 1) {
+      SK.sendLog('warn', 'youtube', 'asr window: persistent error on sub-batch 0, skipping remaining sub-batches', {
+        skipped: subBatches.length - 1,
+      });
+    }
+    if (!YT.active || _stopAfterBatch0) {
       YT.batchApiMs = _batchApiMs;
       return _okBatches;
     }
@@ -3413,13 +3489,13 @@
     const _heuristicMsgType = SK.getSubtitleBatchType(SK.YT.config?.engine, false);
 
     const _runBatch = (batchUnits, b) =>
-      SK.safeSendMessage({
+      SK.sendSubtitleBatch({
         type: _heuristicMsgType,
         payload: { texts: batchUnits.map(u => u.text), glossary: null },
       }).then(res => {
         const elapsed = Date.now() - _t0;
         _batchApiMs[b] = elapsed;
-        if (!res?.ok) throw new Error(SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
+        if (!res?.ok) throw _batchFailure(res, SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
         if (!YT.active || _myGen !== (YT.captionSourceGen || 0)) {
           SK.sendLog('info', 'youtube', 'asr heuristic batch result discarded (session changed)', {
             batchIdx: b, gen: _myGen, currentGen: YT.captionSourceGen, active: YT.active,
@@ -3474,6 +3550,16 @@
       } catch (err) {
         SK.sendLog('error', 'youtube', 'asr heuristic batch 0 failed', { error: err.message });
         _notifyTranslationError(err.message);
+        // 第 0 批是持續性錯誤 → 其餘批次不送（見 _isPersistentBatchError）
+        if (_isPersistentBatchError(err)) {
+          if (batches.length > 1) {
+            SK.sendLog('warn', 'youtube', 'asr heuristic window: persistent error on batch 0, skipping remaining batches', {
+              skipped: batches.length - 1,
+            });
+          }
+          YT.batchApiMs = _batchApiMs;
+          return _okBatches;
+        }
       }
       if (!YT.active) { YT.batchApiMs = _batchApiMs; return _okBatches; }
       if (batches.length > 1) {
@@ -3598,6 +3684,30 @@
     YT._errorNotified = true;
     SK.showToast('error', SK.t('toast.translateFailed', { error: errorMessage }), { autoHideMs: 8000 });
   }
+
+  // ─── 批次失敗的錯誤分類 ─────────────────────────────────
+  // 背景回報失敗（或字幕批次逾時）→ Error，錯誤碼帶在 err.skCode 供下面的分類用。
+  // message 由呼叫端組好（SK.i18n.bgErrorMessage(res) || 各路徑自己的後備文字）
+  function _batchFailure(res, message) {
+    const err = new Error(message);
+    err.skCode = (res && res.errorCode) || null;
+    err.skPersistent = !!(res && res.errorPersistent);
+    return err;
+  }
+  // 持續性錯誤：同一個視窗內再送幾次都是同樣結果（沒填金鑰、今日配額用完、自訂模型沒填網址）。
+  // 一個視窗的批次是「第 0 批先送、回來後其餘批次並行送出」：第 0 批已經拿到這類錯誤時，
+  // 其餘批次不必再送（每批都是一次必定失敗的請求，配額類還會多扣幾次請求數）。
+  // 暫時性錯誤（逾時、網路、一般 429、回應格式不對）不在此列：其餘批次照送，成功的批次
+  // 照樣保留。
+  // 判斷只認背景帶回來的結構化欄位（lib/bg-error.js 的協定），不比對錯誤訊息文字：錯誤碼，
+  // 以及金鑰填錯 / 沒權限這類 API 以原文回報的認證失敗所帶的 errorPersistent 旗標。
+  const _PERSISTENT_BATCH_ERROR_CODES = new Set(['apiKeyMissing', 'dailyQuota', 'baseUrlMissing']);
+  function _isPersistentBatchError(err) {
+    if (!err) return false;
+    if (err.skPersistent) return true;
+    return !!(err.skCode && _PERSISTENT_BATCH_ERROR_CODES.has(err.skCode));
+  }
+  SK._ytIsPersistentBatchError = _isPersistentBatchError;   // regression spec 用
 
   // v1.9.19: 暴露給 regression spec(youtube-batch-size-12.spec.js)直接驅動指定視窗,
   //          不必繞 translateYouTubeSubtitles 才能測 leadMs > 0 的批次大小分流。
@@ -3877,13 +3987,13 @@
         };
 
         const _runBatch = (batchUnits, b) =>
-          SK.safeSendMessage({
+          SK.sendSubtitleBatch({
             type: _subtitleMsgType,
             payload: { texts: batchUnits.map(u => u.text), glossary: null },
           }).then(res => {
             const elapsed = Date.now() - _t0;
             _batchApiMs[b] = elapsed;
-            if (!res?.ok) throw new Error(SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
+            if (!res?.ok) throw _batchFailure(res, SK.i18n.bgErrorMessage(res) || SK.t('common.errorUnknown'));
             _okBatchCount++;
             _logWindowUsage(batchUnits.length, res.usage, _origin);
             _injectBatchResult(batchUnits, res.result || [], b, elapsed);
@@ -3891,14 +4001,10 @@
 
         // v1.8.9: Streaming batch 0(只人工字幕、只 Gemini engine)
         // 收 STREAMING_SEGMENT 立刻寫 captionMap + replaceSegmentEl,首字延遲從整批 resolve 砍成 SSE 首段
-        // v1.9.21: FIRST_CHUNK_TIMEOUT_MS 1500 → 3000 跟文章翻譯路徑一致(留 200% margin,
-        // 避免偶發網路慢 / Pro 模型 TTFT 1-3s 誤判 fallback)。Google MT / OpenAI-compat 維持原非 streaming。
+        // Google MT / OpenAI-compat 維持原非 streaming。
         const _streamSubtitleEnabled = !config.engine || config.engine === 'gemini';
-        const FIRST_CHUNK_TIMEOUT_MS = 3000;
-        // v1.10.46: streaming idle watchdog 上限。字幕批次 ≤16 條短句，正常整批 < 10s;
-        // 20s 沒任何 SEGMENT / DONE / ERROR = SW 已死，reject 走 non-streaming fallback。
-        // SK._streamIdleTimeoutMs 為 regression spec 縮短逾時用的 override seam。
-        const STREAM_IDLE_TIMEOUT_MS = 20000;
+        // 看門狗逾時依階段不同（waiting / started / streaming），與網頁翻譯共用
+        // content-ns.js SK.streamWatchdogMs：首段譯文到達前用較短的上限
 
         const _runBatch0Streaming = (batchUnits) => {
           const streamId = `yt_stream_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -3913,19 +4019,30 @@
           // 永久留在 translatingWindows,seek 回此視窗到 reload 前都空白。
           // 每收到本 stream 任何訊息重置計時；逾時 reject 讓呼叫端走既有 non-streaming fallback。
           let _idleTimer = null;
+          let _wdStage = 'waiting';
+          let _wdSlowStart = false;
           const _resetIdleWatchdog = () => {
             clearTimeout(_idleTimer);
             _idleTimer = setTimeout(() => {
               try { browser.runtime.onMessage.removeListener(onMessage); } catch (_) {}
-              SK.sendLog('warn', 'youtube', 'streaming idle watchdog fired (SW dead mid-stream?)', { streamId });
+              SK.sendLog('warn', 'youtube', 'streaming idle watchdog fired (SW dead mid-stream?)', { streamId, stage: _wdStage });
+              // 背景若還活著（API 卡住而非背景被回收），請它中斷這條串流，不再白等
+              SK.safeSendMessage({ type: 'STREAMING_ABORT', payload: { streamId } }).catch(() => {});
               firstChunkResolve(false);
               doneReject(new Error('streaming idle timeout'));
-            }, SK._streamIdleTimeoutMs || STREAM_IDLE_TIMEOUT_MS);
+            }, SK.streamWatchdogMs(_wdStage, _wdSlowStart));
           };
           const _clearIdleWatchdog = () => { clearTimeout(_idleTimer); _idleTimer = null; };
 
           const onMessage = (message) => {
             if (!message || message.payload?.streamId !== streamId) return;
+            // 階段推進要在重置計時之前（新階段的上限從這則訊息起算）
+            if (message.type === 'STREAMING_FIRST_CHUNK' && _wdStage === 'waiting') {
+              _wdStage = 'started';
+              _wdSlowStart = !!message.payload.slowStart;
+            } else if (message.type === 'STREAMING_SEGMENT' && !message.payload.fromCache) {
+              _wdStage = 'streaming';
+            }
             _resetIdleWatchdog(); // 本 stream 有任何動靜 = SW 還活著
             if (message.type === 'STREAMING_FIRST_CHUNK') {
               firstChunkResolve(true);
@@ -3987,10 +4104,8 @@
             doneReject(err);
           });
 
-          const firstChunkOrTimeout = Promise.race([
-            firstChunkPromise.then(v => ({ kind: v ? 'first_chunk' : 'failed' })),
-            new Promise(r => setTimeout(() => r({ kind: 'timeout' }), FIRST_CHUNK_TIMEOUT_MS)),
-          ]);
+          // 等不到 FIRST_CHUNK 由看門狗的 waiting 階段處理（逾時 → 'failed'），不另設計時器
+          const firstChunkOrTimeout = firstChunkPromise.then(v => ({ kind: v ? 'first_chunk' : 'failed' }));
 
           return {
             firstChunkOrTimeout,
@@ -4046,10 +4161,6 @@
               // 下方 fallback 區塊，直接走共同收尾。
             } else {
               stream.cleanup();
-              if (r.kind === 'timeout') {
-                SK.sendLog('warn', 'youtube', 'streaming first_chunk timeout, falling back to non-streaming', { streamId: stream.streamId });
-                SK.safeSendMessage({ type: 'STREAMING_ABORT', payload: { streamId: stream.streamId } }).catch(() => {});
-              }
               batch0NeedsFallback = true;
             }
           } else {
@@ -4057,18 +4168,27 @@
           }
 
           if (batch0NeedsFallback) {
+            let _stopAfterBatch0 = false;
             try {
               await _runBatch(batches[0], 0);
               YT.lastApiMs = _batchApiMs[0]; // batch 0 是第一個完成的，記錄其耗時
             } catch (err) {
               SK.sendLog('error', 'youtube', 'batch 0 failed', { error: err.message });
               _notifyTranslationError(err.message);
+              _stopAfterBatch0 = _isPersistentBatchError(err);
             }
             if (!YT.active) {
               YT.batchApiMs = _batchApiMs;  // v1.6.19: abort 也要同步,debug 面板才能反映 batch 0 耗時
               return;  // v1.3.5: try-finally 會清理
             }
-            if (batches.length > 1) {
+            // 第 0 批是持續性錯誤 → 其餘批次不送（見 _isPersistentBatchError）。不可在這裡
+            // return：下面的共同收尾（視窗記為失敗、留待重試）仍要跑
+            if (_stopAfterBatch0 && batches.length > 1) {
+              SK.sendLog('warn', 'youtube', 'window: persistent error on batch 0, skipping remaining batches', {
+                skipped: batches.length - 1,
+              });
+            }
+            if (batches.length > 1 && !_stopAfterBatch0) {
               const settled = await Promise.allSettled(
                 batches.slice(1).map((bu, i) => _runBatch(bu, i + 1))
               );
@@ -4194,6 +4314,8 @@
     _updateOverlay();
     // 目前視窗翻不出來時把原生字幕放出來、翻出來了再藏回去（見 _shouldHideNativeCaptions）
     if (YT.active) _syncNativeCaptionHiding();
+    // CC 按鈕被播放器換掉時重綁（必須在下面的 ccPaused 早退之前：暫停中也要認得新按鈕）
+    if (YT.active) _rebindCcButtonIfReplaced();
     // v1.2.54: 移除 translating guard — translateWindowFrom 內部用 translatingWindows Set 防重入，
     // 讓 timeupdate 可在當前視窗翻譯進行中提前啟動下一個視窗（消除英文字幕間隙）
     if (!YT.active || YT.rawSegments.length === 0) return;
@@ -4290,7 +4412,7 @@
 
   function attachVideoListener() {
     const YT = SK.YT;
-    const video = document.querySelector('video');
+    const video = _getVideoEl();
     if (!video || YT.videoEl === video) return;
     if (YT.videoEl) {
       YT.videoEl.removeEventListener('timeupdate', onVideoTimeUpdate);
@@ -4331,7 +4453,45 @@
     _ccButtonRetryTimer = 0;
   }
 
-  function _observeCcButton(retries = 20) {
+  // 目前 observer 綁著的那顆按鈕（沒綁 = null）。播放器重繪控制列時會把按鈕整顆換掉：
+  // 舊按鈕離開文件後 observer 還掛在它身上，新按鈕的開關完全收不到——使用者關了 CC 仍繼續
+  // 送翻譯、開回來也不續翻。_rebindCcButtonIfReplaced 發現舊按鈕已不在文件內就重綁
+  let _ccObservedBtn = null;
+
+  // CC 開關狀態變化的單一處理點（按鈕屬性變化與「按鈕被換掉後重綁」共用）
+  function _onCcButtonState(isOn) {
+    const YT = SK.YT;
+    const wasPaused = YT.ccPaused;
+    const nextPaused = !isOn;
+    if (wasPaused === nextPaused) return;
+    YT.ccPaused = nextPaused;
+    _setCcPausedHidingMode(nextPaused);
+    if (nextPaused) {
+      // 主動清掉 ASR overlay 殘留（_updateOverlay 在 ccPaused 時也會清，這裡是即時保險）
+      if (YT.isAsr) _setOverlayContent('');
+      // 「翻譯中…」status 在 CC 關閉後不該繼續顯示（CC 關 = 使用者明確要求隱藏字幕，
+      // 此時 status indicator 殘留會違反「關 CC = 看不到任何字幕相關 UI」的預期）。
+      hideCaptionStatus();
+      SK.sendLog('info', 'youtube', 'cc paused (api hold)');
+      return;
+    }
+    // CC 重開：對齊當前 currentTime 視窗 + 立刻續翻
+    const video = YT.videoEl;
+    if (!YT.active || !video) return;
+    // ASR overlay 立刻依 currentTime 寫回（不等下一次 timeupdate）
+    if (YT.isAsr) _updateOverlay();
+    const _atMs = _contentTimeMs(video);
+    SK.sendLog('info', 'youtube', 'cc resumed (api on)', {
+      atMs: _atMs == null ? null : Math.round(_atMs),
+    });
+    if (YT.rawSegments.length > 0) {
+      _restartFromCurrentPosition('cc-resumed');
+    }
+  }
+
+  // rebind = true：按鈕被換掉後的重綁。新按鈕的狀態若與目前記的不同，要走完整的暫停 / 續翻
+  // 處理（_onCcButtonState），不能像首次綁定那樣只把狀態記下來
+  function _observeCcButton(retries = 20, rebind = false) {
     const YT = SK.YT;
     _clearCcButtonRetry();
     if (YT._ccButtonObserver) {
@@ -4339,53 +4499,41 @@
       YT._ccButtonObserver = null;
     }
     const btn = _findCcButton();
+    _ccObservedBtn = btn || null;
     if (!btn) {
       if (retries > 0) {
         _ccButtonRetryTimer = setTimeout(() => {
           _ccButtonRetryTimer = 0;
-          if (SK.YT.active) _observeCcButton(retries - 1);
+          if (SK.YT.active) _observeCcButton(retries - 1, rebind);
         }, 1000);
       }
       return;
     }
-    YT.ccPaused = btn.getAttribute('aria-pressed') !== 'true';
-    // 啟動時若 CC 是關的,立即套用隱藏 class(避免之前殘留的 caption-window 中文字幕在
-    // 翻譯啟動瞬間又被看到)
-    _setCcPausedHidingMode(YT.ccPaused);
+    if (rebind) {
+      _onCcButtonState(btn.getAttribute('aria-pressed') === 'true');
+    } else {
+      YT.ccPaused = btn.getAttribute('aria-pressed') !== 'true';
+      // 啟動時若 CC 是關的，立即套用隱藏 class（避免之前殘留的 caption-window 中文字幕在
+      // 翻譯啟動瞬間又被看到）
+      _setCcPausedHidingMode(YT.ccPaused);
+    }
     YT._ccButtonObserver = new MutationObserver(() => {
-      const isOn = btn.getAttribute('aria-pressed') === 'true';
-      const wasPaused = YT.ccPaused;
-      const nextPaused = !isOn;
-      if (wasPaused === nextPaused) return;
-      YT.ccPaused = nextPaused;
-      _setCcPausedHidingMode(nextPaused);
-      if (nextPaused) {
-        // 主動清掉 ASR overlay 殘留(_updateOverlay 在 ccPaused 時也會清,這裡是即時保險)
-        if (YT.isAsr) _setOverlayContent('');
-        // 「翻譯中…」status 在 CC 關閉後不該繼續顯示(CC 關 = 使用者明確要求隱藏字幕,
-        // 此時 status indicator 殘留會違反「關 CC = 看不到任何字幕相關 UI」的預期)。
-        hideCaptionStatus();
-        SK.sendLog('info', 'youtube', 'cc paused (api hold)');
-        return;
-      }
-      // CC 重開:對齊當前 currentTime 視窗 + 立刻續翻
-      const video = YT.videoEl;
-      if (!YT.active || !video) return;
-      // ASR overlay 立刻依 currentTime 寫回(不等下一次 timeupdate)
-      if (YT.isAsr) _updateOverlay();
-      const _atMs = _contentTimeMs(video);
-      SK.sendLog('info', 'youtube', 'cc resumed (api on)', {
-        atMs: _atMs == null ? null : Math.round(_atMs),
-      });
-      if (YT.rawSegments.length > 0) {
-        _restartFromCurrentPosition('cc-resumed');
-      }
+      _onCcButtonState(btn.getAttribute('aria-pressed') === 'true');
     });
     YT._ccButtonObserver.observe(btn, {
       attributes: true,
       attributeFilter: ['aria-pressed'],
     });
   }
+
+  // 綁著的按鈕已經不在文件內（被播放器換掉）→ 重新找按鈕、重綁。每次 timeupdate 檢查一次：
+  // 只讀一個 isConnected，按鈕還在時沒有其他成本；從沒綁到按鈕（行動版沒有這顆按鈕）時不做事
+  function _rebindCcButtonIfReplaced() {
+    if (!_ccObservedBtn || _ccObservedBtn.isConnected) return;
+    SK.sendLog('info', 'youtube', 'cc button replaced — rebinding observer');
+    _observeCcButton(20, true);
+  }
+  SK._ytRebindCcButtonIfReplaced = _rebindCcButtonIfReplaced;   // regression spec 用
 
   // ─── MutationObserver：即時替換字幕 ──────────────────────
 
@@ -4584,7 +4732,7 @@
     try {
       // 依 ytSubtitle.engine 路由(on-the-fly 用人工字幕資料，跟非 ASR 字幕同性質)
       const _onTheFlyMsgType = SK.getSubtitleBatchType(YT.config?.engine, false);
-      const res = await SK.safeSendMessage({
+      const res = await SK.sendSubtitleBatch({
         type: _onTheFlyMsgType,
         payload: { texts: sendTexts, glossary: null },
       });
@@ -4805,6 +4953,7 @@
       YT._ccButtonObserver.disconnect();
       YT._ccButtonObserver = null;
     }
+    _ccObservedBtn = null;
     _clearCcButtonRetry();
     _clearMwebCcRetry(); // mweb auto-CC 重試排程一併停掉
     _clearPopupDefer();  // issue #68：等 popup 收起的延後重載一併停掉
@@ -4983,68 +5132,66 @@
         showCaptionStatus(SK.t('yt.status.waitingCaption'));
       };
 
-      const queryAndDecide = () => {
+      // 查詢走 _queryPlayerResponse（與選軌同一個入口）。一次查詢的結果三選一：
+      //   - bridge 在 BRIDGE_RETRY_MS 內沒回（沒有 bridge 的測試頁）→ 次數未滿就再等一個間隔重查
+      //   - 有回但不可信（別支影片的資料 / player response 還讀不到）→ 一個間隔後重查
+      //   - 可信 → 定案（有字幕：顯示等待狀態；沒字幕：收尾），不再重查
+      // 重查上限 MAX_BRIDGE_ATTEMPTS 次，用完就當「未決」顯示等待狀態，交給 1s / 5s tick
+      const queryAndDecide = async () => {
         if (bridgeFinalDecision || !_sessionAlive()) return;
         if (bridgeAttempts >= MAX_BRIDGE_ATTEMPTS) {
-          showWaitingStatus(); // 給上 → 顯示等待狀態,讓 1s/5s tick 接手
+          showWaitingStatus(); // 給上 → 顯示等待狀態，讓 1s/5s tick 接手
           return;
         }
         bridgeAttempts++;
-        // 批次 8 C10:本次 attempt 的 retry 只能排一次——原本 handler 收到 stale
-        // response 排一次 queryAndDecide,200ms safety-net timer 又排一次,雙鏈並行
-        // 共享 bridgeAttempts → 有效重試次數砍半,SPA lag 久的影片更容易落到「給上」
-        // fallback。handler 先 flag,safety net 看到 flag 不重排。
+        // 一次查詢最多排一次重查（批次 8 C10）：重查鏈只能有一條，兩條並行會共用
+        // bridgeAttempts、有效重查次數砍半。現在一次查詢只有一個結果、分支互斥，本來就只會
+        // 排一次；旗標留著當保險，之後有人在這裡多加一條排程路徑時不會變回雙鏈
         let retryScheduled = false;
         const scheduleRetry = () => {
           if (retryScheduled) return;
           retryScheduled = true;
           setTimeout(queryAndDecide, BRIDGE_RETRY_MS);
         };
-        const handler = (e) => {
-          window.removeEventListener('shinkansen-yt-player-response', handler);
-          if (bridgeFinalDecision || !SK.YT.active) return;
-          const detail = e?.detail || {};
-          const currentVideoId = getVideoIdFromUrl();
-          // videoId mismatch / playerResponse 不可用 → stale,retry
-          const videoIdMatch = detail.videoId
-            && currentVideoId
-            && detail.videoId === currentVideoId
-            && currentVideoId === activateVideoId; // activate 後若 URL 又變過,放棄這次決定
-          if (!videoIdMatch || !detail.playerResponseAvailable) {
-            scheduleRetry();
-            return;
-          }
-          // videoId 對上 + playerResponse 可讀 = trust 此 response
-          const tracks = detail.captionTracks;
-          const hasCaptions = Array.isArray(tracks) && tracks.length > 0;
-          bridgeFinalDecision = true; // trust 之後就不再 retry
-          if (hasCaptions) {
-            captionsConfirmedByBridge = true; // v1.10.46: tick5 據此延長等待而非彈「沒有字幕」
-            showWaitingStatus(); // 有字幕要等 → 顯示等待狀態
-            return;
-          }
-          // 確認沒字幕(playerCaptionsTracklistRenderer 缺失或 captionTracks=[])
-          noCaptionsConfirmed = true;
-          if (tick1Handle) clearTimeout(tick1Handle);
-          if (tick5Handle) clearTimeout(tick5Handle);
-          hideCaptionStatus(); // 防呆:萬一前一輪 attempt 已 fall back showStatus 過
-          _maybeShowNoSubtitleToast();
-          SK.sendLog('info', 'youtube', 'no-captions confirmed via ytInitialPlayerResponse', {
-            videoId: currentVideoId, attempts: bridgeAttempts,
-          });
-        };
-        window.addEventListener('shinkansen-yt-player-response', handler);
-        window.dispatchEvent(new CustomEvent('shinkansen-yt-query-player-response'));
-        // bridge listener 沒回(test fixture without bridge) safety net
-        setTimeout(() => {
-          window.removeEventListener('shinkansen-yt-player-response', handler);
+        const q = await _queryPlayerResponse(BRIDGE_RETRY_MS);
+        if (!q.responded) {
           if (bridgeFinalDecision || !_sessionAlive()) return;
           if (bridgeAttempts >= MAX_BRIDGE_ATTEMPTS) {
             showWaitingStatus();
             return;
           }
           scheduleRetry();
-        }, BRIDGE_RETRY_MS);
+          return;
+        }
+        if (bridgeFinalDecision || !SK.YT.active) return;
+        const detail = q.detail;
+        const currentVideoId = q.currentVideoId;
+        // 影片對不上（或取不到影片 id）/ player response 讀不到 → 不可信，重查。
+        // 啟動後網址又變過（currentVideoId !== activateVideoId）也放棄這次的結果
+        const trusted = q.videoIdState === 'match'
+          && currentVideoId === activateVideoId
+          && q.available;
+        if (!trusted) {
+          scheduleRetry();
+          return;
+        }
+        const tracks = detail.captionTracks;
+        const hasCaptions = Array.isArray(tracks) && tracks.length > 0;
+        bridgeFinalDecision = true; // 採信之後就不再重查
+        if (hasCaptions) {
+          captionsConfirmedByBridge = true; // v1.10.46: tick5 據此延長等待而非彈「沒有字幕」
+          showWaitingStatus(); // 有字幕要等 → 顯示等待狀態
+          return;
+        }
+        // 確認沒字幕（playerCaptionsTracklistRenderer 缺失或 captionTracks=[]）
+        noCaptionsConfirmed = true;
+        if (tick1Handle) clearTimeout(tick1Handle);
+        if (tick5Handle) clearTimeout(tick5Handle);
+        hideCaptionStatus(); // 防呆：萬一前一輪 attempt 已 fall back showStatus 過
+        _maybeShowNoSubtitleToast();
+        SK.sendLog('info', 'youtube', 'no-captions confirmed via ytInitialPlayerResponse', {
+          videoId: currentVideoId, attempts: bridgeAttempts,
+        });
       };
       // 1 秒後若仍無 XHR → 主動 toggle CC 讓播放器重新抓字幕
       // (noCaptionsConfirmed 在 no-captions branch 已 cancel 此 tick;走到 = 有字幕 / 未決,
@@ -5094,9 +5241,10 @@
         }
       }, 5000);
 
-      // 必須在 tick1 / tick5 建立之後才查：bridge 的 CustomEvent 來回是同步的，先查的話
-      // 「確認沒字幕」分支執行時兩個 handle 還是 null，clearTimeout 等於沒做——沒字幕的影片
-      // 會照樣點 CC 並每 3s 重試到 60s，片頭廣告期還會把廣告自己的字幕打開（實測 PtuWH7e-LHw）。
+      // 必須在 tick1 / tick5 建立之後才查：bridge 的 CustomEvent 來回是同步的（回應在查詢送出
+      // 的同一輪就到，結果緊接著處理），先查的話「確認沒字幕」分支執行時兩個 handle 可能還是
+      // null，clearTimeout 等於沒做——沒字幕的影片會照樣點 CC 並每 3s 重試到 60s，片頭廣告期
+      // 還會把廣告自己的字幕打開（實測 PtuWH7e-LHw）。
       queryAndDecide();
     }
 

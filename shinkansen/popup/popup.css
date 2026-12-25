@@ -16,6 +16,16 @@ body {
   background: #ffffff;
 }
 
+/* 介面語言套用前不顯示內文：HTML 內建的是繁中文字，介面語言存在 storage（非同步讀取），
+   非繁中使用者會先看到一瞬間的繁中再跳成自己的語言。套用前先隱藏（版面照常佔位，popup
+   尺寸不跳動；標題列沒有要翻的字，不隱藏），popup.js 套完語言後拿掉 html 上的 class。
+   保險：腳本沒跑起來時 0.4 秒後由動畫自動顯示，不會留下空白 popup */
+html.i18n-pending body > :not(header) {
+  visibility: hidden;
+  animation: i18n-pending-reveal 0s linear 0.4s forwards;
+}
+@keyframes i18n-pending-reveal { to { visibility: visible; } }
+
 header {
   display: flex;
   align-items: center;

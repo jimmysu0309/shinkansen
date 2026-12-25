@@ -329,7 +329,7 @@
     const batchEndMs = SK.ASR.batchEndMs(batch[batch.length - 1].startMs, rec.rawSegments);
     let res;
     try {
-      res = await SK.safeSendMessage({
+      res = await SK.sendSubtitleBatch({
         type: msgType,
         payload: { texts: [SK.ASR.buildLlmInput(batch)], glossary: null, sourceLanguage: rec.sourceLang || 'en' },
       });
@@ -367,7 +367,7 @@
   async function _runBatchGoogle(rec, mediaId, batch, label, runId) {
     let res;
     try {
-      res = await SK.safeSendMessage({ type: 'TRANSLATE_X_BATCH_GOOGLE', payload: { texts: batch.map(s => s.text), glossary: null } });
+      res = await SK.sendSubtitleBatch({ type: 'TRANSLATE_X_BATCH_GOOGLE', payload: { texts: batch.map(s => s.text), glossary: null } });
     } catch (e) {
       SK.sendLog('warn', 'x', `batch ${label} google sendMessage failed`, { error: e?.message || String(e) });
       return false;
@@ -525,7 +525,25 @@
     }
   }
   SK._xStartForVideo = startForVideo;
-  SK._xSetAutoTranslate = (enabled) => { const changed = _setAutoTranslate(enabled); if (changed) _renderAll(); return changed; };
+
+  // 本分頁的字幕翻譯開關（規則與 Google Drive 共用，見 content-ns.js SK.createSubtitleTabSwitch）。
+  // 兩個來源：設定頁改全域 ytSubtitle.autoTranslate、工具列圖示選單（只影響本分頁、不寫 storage）
+  const _tabSwitch = SK.createSubtitleTabSwitch({
+    read: () => XV.autoTranslate,
+    write: (v) => { XV.autoTranslate = v; },
+    isStoodDown: () => !!XV.stoodDown,
+    onEnabled: () => {
+      _resetFailedBatches();
+      // 使用者明確重開：已有譯文軌的影片恢復顯示
+      document.querySelectorAll('video').forEach(v => {
+        if (v._skXTrack) v._skXTrack.mode = 'showing';
+        _maybeStart(v);
+      });
+    },
+    // 開或關都重繪：關 → 收掉譯文軌；開 → 畫回目前這句
+    onToggled: () => _renderAll(),
+  });
+  SK._xSetAutoTranslate = (enabled) => { const changed = _tabSwitch.set(enabled); if (changed) _renderAll(); return changed; };
   SK._xSetEngine = (v) => { XV.engine = SK._driveNormalizeEngine ? SK._driveNormalizeEngine(v) : 'gemini'; };
 
   // 同頁另一份較高版 Shinkansen 勝出時讓位（content-ns.js _instanceStandDown 呼叫）
@@ -603,16 +621,6 @@
     }, true);
   }
 
-  (async () => {
-    try {
-      const { ytSubtitle = {}, displayMode } = await browser.storage.sync.get(['ytSubtitle', 'displayMode']);
-      XV.autoTranslate = !XV.stoodDown && ytSubtitle.autoTranslate !== false;
-      SK._xSetEngine(ytSubtitle.engine);
-      XV.model = ytSubtitle.model || '';
-      XV.bilingualMode = displayMode === 'dual';
-    } catch { /* 維持預設 */ }
-  })();
-
   // 使用者改了設定（換引擎 / 模型 / 重開開關）：失敗批次的嘗試次數歸零，下次播放重新試
   function _resetFailedBatches() {
     for (const rec of XV.media.values()) {
@@ -620,42 +628,24 @@
     }
   }
 
-  // 本分頁的字幕翻譯開關。兩個來源共用：設定頁改全域 ytSubtitle.autoTranslate（onChanged）、
-  // 工具列圖示選單的開關（SET_TAB_SUBTITLE，只影響本分頁、不寫 storage）。回傳是否有變動
-  function _setAutoTranslate(enabled) {
-    if (enabled && XV.stoodDown) return false;
-    if (enabled === XV.autoTranslate) return false;
-    XV.autoTranslate = enabled;
-    if (enabled) {
-      _resetFailedBatches();
-      // 使用者明確重開：已有譯文軌的影片恢復顯示
-      document.querySelectorAll('video').forEach(v => {
-        if (v._skXTrack) v._skXTrack.mode = 'showing';
-        _maybeStart(v);
-      });
-    }
-    return true;
-  }
-
-  // 工具列圖示選單 ↔ 本分頁（與 YouTube 的 SET_SUBTITLE 同語意：只影響當前分頁，
-  // 不改全域設定）。GET 讓選單顯示本分頁實際狀態而非全域設定值。
-  // 訊息型別與 content-drive.js 共用（兩站不會同頁，各自 host gate 後才註冊）
-  browser.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type === 'GET_TAB_SUBTITLE') {
-      sendResponse({ enabled: XV.autoTranslate });
-      return;
-    }
-    if (msg?.type === 'SET_TAB_SUBTITLE') {
-      sendResponse({ enabled: SK._xSetTabSubtitle(msg.payload?.enabled) });
-    }
+  // 設定載入、設定變更、工具列圖示選單（GET / SET_TAB_SUBTITLE，與 YouTube 的 SET_SUBTITLE 同語意：
+  // 只影響當前分頁、不改全域設定）的接線——規則在 SK.createSubtitleTabSwitch，這裡只給 X 特有的部分
+  _tabSwitch.wire({
+    onSubtitleSettings: (v, { initial }) => {
+      SK._xSetEngine(v.engine);
+      XV.model = v.model || '';
+      if (!initial) _resetFailedBatches();
+    },
+    onDisplayMode: (isDual, { initial }) => {
+      if (isDual === XV.bilingualMode) return;
+      XV.bilingualMode = isDual;
+      if (!initial) _renderAll();
+    },
   });
 
   // 本分頁開關的單一入口：工具列圖示選單（SET_TAB_SUBTITLE）與 Debug Bridge（X_SET_SUBTITLE，
   // dev tail 才開）共用。只改本分頁狀態、不寫 storage
-  SK._xSetTabSubtitle = (enabled) => {
-    if (_setAutoTranslate(!!enabled)) _renderAll();
-    return XV.autoTranslate;
-  };
+  SK._xSetTabSubtitle = (enabled) => _tabSwitch.setFromTab(enabled);
 
   // Debug Bridge GET_X_DEBUG 用：本分頁 X 影片字幕的狀態快照（唯讀）
   SK._xDebugState = () => ({
@@ -683,27 +673,6 @@
         firstCue: t.cues && t.cues.length ? String(t.cues[0].text || '').slice(0, 60) : null,
       })),
     })),
-  });
-
-  browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'sync') return;
-    let rerender = false;
-    if (changes.ytSubtitle) {
-      const v = changes.ytSubtitle.newValue || {};
-      // 只在全域開關本身新舊值不同時才套到本分頁：ytSubtitle 是整包寫入，調字幕大小、換引擎
-      // 等其他欄位也會觸發這裡，照 newValue 無條件套用會把使用者用選單切的「本分頁開關」蓋回全域值
-      const nextAuto = v.autoTranslate !== false;
-      const prevAuto = (changes.ytSubtitle.oldValue || {}).autoTranslate !== false;
-      if (nextAuto !== prevAuto && _setAutoTranslate(nextAuto)) rerender = true;
-      SK._xSetEngine(v.engine);
-      XV.model = v.model || '';
-      _resetFailedBatches();
-    }
-    if (changes.displayMode) {
-      const bi = changes.displayMode.newValue === 'dual';
-      if (bi !== XV.bilingualMode) { XV.bilingualMode = bi; rerender = true; }
-    }
-    if (rerender) _renderAll();
   });
 
   SK.sendLog('info', 'x', 'content-x.js ready', { href: location.href.slice(0, 200) });

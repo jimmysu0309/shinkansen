@@ -625,6 +625,8 @@
   // seen 追蹤記 keptEl:content guard / framework restore 對同一元素 re-inject 時
   // 不能因 seen=true 把當初保留的那份對照也裁掉(idempotent re-inject)。
   const ANNOTATED_TARGET_RE = /^(.+)（(.+)）\s*$/;
+  // 範圍刻意自成一格（漢字 \u3400-\u9FFF + 相容表意 \uF900-\uFAFF），與文件翻譯端的對照裁剪
+  // 規則同步，不併入 content-ns.js 的 SK.HAN_CLASS（那邊不含相容表意）
   const AD_CJK_EDGE_RE = /[㐀-鿿豈-﫿]/;
   const AD_LATIN_EDGE_RE = /[A-Za-z0-9]/;
 
@@ -1174,24 +1176,38 @@
   // 暴露給 content-spa.js（Content Guard dual 分支）使用
   SK.findBlockAncestor = findBlockAncestor;
 
+  /**
+   * 「原段落 tag → dual wrapper 插入模式」的單一資料源。
+   *   'append' — LI / TD / TH：wrapper 掛成原元素的最後一個子元素（放外面會破壞清單 / 表格結構）
+   *   'afterend' — 一般 block（BLOCK_TAGS_SET 與 DIV / SECTION / ARTICLE / MAIN / ASIDE）：
+   *                wrapper 是原元素的下一個兄弟
+   *   'inline' — 其餘（SPAN / A / EM 等被偵測為段落的 inline 元素）：wrapper 插在最近 block
+   *              祖先之後（找不到合理祖先時退回原元素之後，由 injectDual 處理）
+   * 「內層用哪個 tag」（buildDualInner）、「去哪裡找既有 wrapper」
+   *（findExistingWrapperAtInsertionPoint）、「實際插在哪」（injectDual）三處都從這裡取，
+   * 任一處自行判斷 tag 就會出現「找的位置與插的位置不同」→ 重複譯文。
+   */
+  function resolveDualInsertion(el) {
+    const tag = el.tagName;
+    if (tag === 'LI' || tag === 'TD' || tag === 'TH') return 'append';
+    if (SK.BLOCK_TAGS_SET.has(tag) ||
+        tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'MAIN' || tag === 'ASIDE') {
+      return 'afterend';
+    }
+    return 'inline';
+  }
+  SK._resolveDualInsertion = resolveDualInsertion;
+
   /** 依原段落 tag 決定 wrapper 內部要用哪個 element */
   function buildDualInner(originalTag, originalEl, translation, slots) {
-    let innerTag;
-    if (/^H[1-6]$/.test(originalTag)) {
-      innerTag = 'div';
-    } else if (originalTag === 'LI' || originalTag === 'TD' || originalTag === 'TH') {
-      innerTag = 'div';
-    } else if (originalTag === 'PRE') {
-      // PRE 原本帶 UA 預設 `white-space: pre`,inner 用 PRE 會讓中文譯文不換行衝出
-      // column(Medium 引用文字 case)。譯文是自然語言不是 code，改用 <div>。
-      innerTag = 'div';
-    } else if (SK.BLOCK_TAGS_SET.has(originalTag) || originalTag === 'DIV' || originalTag === 'SECTION' || originalTag === 'ARTICLE' || originalTag === 'MAIN' || originalTag === 'ASIDE') {
-      // 一般 block：保留原 tag（P, BLOCKQUOTE, DD, DT, FIGCAPTION, CAPTION, SUMMARY, FOOTER, DIV 等）
-      innerTag = originalTag.toLowerCase();
-    } else {
-      // Inline 段落（SPAN/A/EM 等被偵測為段落時）
-      innerTag = 'div';
-    }
+    // 只有「一般 block」保留原 tag（P, BLOCKQUOTE, DD, DT, FIGCAPTION, CAPTION, SUMMARY, FOOTER, DIV 等），
+    // 其餘一律 <div>：
+    //   - 標題（H1-H6）與 append 模式（LI / TD / TH）、inline 段落（SPAN / A / EM 等）
+    //   - PRE：原本帶 UA 預設 `white-space: pre`，inner 用 PRE 會讓中文譯文不換行衝出
+    //     column（Medium 引用文字 case）。譯文是自然語言不是 code
+    const keepTag = resolveDualInsertion(originalEl) === 'afterend' &&
+      !/^H[1-6]$/.test(originalTag) && originalTag !== 'PRE';
+    const innerTag = keepTag ? originalTag.toLowerCase() : 'div';
     const inner = document.createElement(innerTag);
 
     // v1.5.2: typography copy（涵蓋所有 dual 路徑）。
@@ -1281,13 +1297,11 @@
     const wrapperTagUpper = SK.TRANSLATION_WRAPPER_TAG.toUpperCase();
     const winDoc = original.ownerDocument;
     let candidate = null;
-    if (tag === 'LI' || tag === 'TD' || tag === 'TH') {
+    const mode = resolveDualInsertion(original);
+    if (mode === 'append') {
       // appendChild 模式：注入後 wrapper 是 original 最後一個 element child
       candidate = original.lastElementChild;
-    } else if (
-      SK.BLOCK_TAGS_SET.has(tag) ||
-      tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'MAIN' || tag === 'ASIDE'
-    ) {
+    } else if (mode === 'afterend') {
       // afterend 模式：wrapper 是 original 的下一個 element sibling
       candidate = original.nextElementSibling;
     } else {
@@ -1437,6 +1451,8 @@
     if (original.querySelector && original.querySelector('[data-shinkansen-dual-source]')) return;
 
     const tag = original.tagName;
+    // 插入模式（單一資料源，見 resolveDualInsertion）
+    const dualInsertion = resolveDualInsertion(original);
 
     // v1.5.2: 同位置已存在譯文相符的 wrapper → skip 並把 cache key 換成 original
     // （見 findExistingWrapperAtInsertionPoint 註解：BBC SPA 重建 inline 段落
@@ -1447,7 +1463,6 @@
         if (info.wrapper === existingWrapper) {
           STATE.translationCache.delete(oldKey);
           STATE.translationCache.set(original, info);
-          SK._guardObserveEl?.(original); // v1.8.20: swap key 後新 key 要重新進 IO subset
           break;
         }
       }
@@ -1585,8 +1600,7 @@
       // LI/TD/TH 的 `append` 模式 wrapper 是 child，負 marginTop 會把 wrapper 拉
       // 進 cell 內部往上 overlap 原文字（zerobyte 環境變數描述 cell case);
       // append 模式跳過 marginTop/marginBottom mirror 處理。
-      const isAppendMode = (tag === 'LI' || tag === 'TD' || tag === 'TH');
-      if (!isAppendMode) {
+      if (dualInsertion !== 'append') {
         const pb = parseFloat(csLayout.paddingBottom) || 0;
         const mb = parseFloat(csLayout.marginBottom)  || 0;
         if (pb > 0) wrapper.style.marginTop = `-${pb}px`;
@@ -1595,13 +1609,10 @@
     }
 
     let insertMode;
-    if (tag === 'LI' || tag === 'TD' || tag === 'TH') {
+    if (dualInsertion === 'append') {
       original.appendChild(wrapper);
       insertMode = 'append';
-    } else if (
-      SK.BLOCK_TAGS_SET.has(tag) ||
-      tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'MAIN' || tag === 'ASIDE'
-    ) {
+    } else if (dualInsertion === 'afterend') {
       original.insertAdjacentElement('afterend', wrapper);
       insertMode = 'afterend';
     } else {
@@ -1633,7 +1644,8 @@
     original.setAttribute('data-shinkansen-dual-source', '1');
     STATE.translationCache.set(original, { wrapper, insertMode });
     syncDualToAncestorGuard(original, wrapper);
-    SK._guardObserveEl?.(original); // v1.8.20: dual 路徑也要進 IO subset
+    // 雙語注入的元素不進 Guard 的 IO 子集：那個子集只有 innerHTML 軌在讀，雙語軌的 sweep
+    //（runContentGuardDual）直接走整張 STATE.translationCache
   };
 
   // Layer A3 helper:遞迴抽 element 內 [text|inline] 序列。

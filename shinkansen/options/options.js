@@ -103,7 +103,13 @@ async function load() {
   await migrateLargeKeysToLocalIfNeeded(saved);
   await overlayLocalSettings(saved);
   // v0.62 起：apiKey 改存 browser.storage.local，不跟 Google 帳號同步
-  const { apiKey: localApiKey = '' } = await browser.storage.local.get('apiKey');
+  // 只存 local 的項目這裡一次讀齊，load() 後面各段（Instapaper token、自訂模型金鑰 /
+  // headers、更新提示、存檔 baseline）共用這一份，不各自再讀一次
+  const localSaved = await browser.storage.local.get([
+    'apiKey', 'customProviderApiKey', 'customProviderHeaders', 'instapaperToken', 'updateAvailable',
+    ...LOCAL_SETTINGS_KEYS,
+  ]);
+  const { apiKey: localApiKey = '' } = localSaved;
   const s = {
     ...DEFAULTS,
     ...saved,
@@ -229,7 +235,7 @@ async function load() {
   // token 在 storage.local（2026-09-11 起，見 storage.js migrateInstapaperTokenIfNeeded）；
   // username 仍在 sync。合併後交給 render 判「已連結」
   try {
-    const { instapaperToken } = await browser.storage.local.get('instapaperToken');
+    const { instapaperToken } = localSaved;
     renderInstapaperLinkState({ instapaperToken, instapaperUsername: saved.instapaperUsername });
   } catch { renderInstapaperLinkState({}); }
 
@@ -312,10 +318,10 @@ async function load() {
   // 強化段序號標記。舊使用者升級後 undefined,等同預設 true(對齊 storage.js DEFAULTS)
   if ($('cp-strong-seg-marker')) $('cp-strong-seg-marker').checked = cp.useStrongSegMarker !== false;
   // 從 storage.local 讀 customProviderApiKey
-  const { customProviderApiKey = '' } = await browser.storage.local.get('customProviderApiKey');
+  const { customProviderApiKey = '' } = localSaved;
   $('cp-apiKey').value = customProviderApiKey;
   // 自訂 headers 同樣只存 local（值可能含機密，issue #78）
-  const { customProviderHeaders = '' } = await browser.storage.local.get('customProviderHeaders');
+  const { customProviderHeaders = '' } = localSaved;
   if ($('cp-extra-headers-json')) $('cp-extra-headers-json').value = typeof customProviderHeaders === 'string' ? customProviderHeaders : '';
 
   // v1.2.11: YouTube 字幕設定
@@ -418,7 +424,7 @@ async function load() {
     // 見 lib/distribution.js)。defense in depth — storage 殘留也不錯顯。
     const disableUpdateNotice = s.disableUpdateNotice === true || IS_MAS_BUILD;
     if (!disableUpdateNotice) {
-      const { updateAvailable } = await browser.storage.local.get('updateAvailable');
+      const { updateAvailable } = localSaved;
       const manifest = browser.runtime.getManifest();
       // v1.6.5: belt-and-suspenders — 必須 storage.version 真的 > current 才顯示
       if (updateAvailable && updateAvailable.version && updateAvailable.releaseUrl
@@ -468,7 +474,6 @@ async function load() {
   }
   // 表單全部填好（含介面語言相關的動態字串）後，記下這一刻的表單當存檔 baseline：
   // 之後自動存檔只寫跟這份不同的項目（見 _captureSaveBaseline）
-  const localSaved = await browser.storage.local.get(['apiKey', 'customProviderApiKey', 'customProviderHeaders', ...LOCAL_SETTINGS_KEYS]);
   _captureSaveBaseline(saved, localSaved);
 }
 
@@ -3652,6 +3657,7 @@ function stopLogPolling() {
 // v1.8.20: in-flight guard——SW 喚醒慢時 setInterval 不等上一輪，兩個 in-flight call
 // 共用同一 logLatestSeq 各自拿回相同 log → concat 兩次 → 表格出現重複行。
 let _fetchLogsInFlight = false;
+let _logSessionId = null;  // 背景這一輪 service worker 的識別碼（GET_LOGS 回應帶回），換了就代表重啟過
 async function fetchLogs() {
   if (_fetchLogsInFlight) return;
   _fetchLogsInFlight = true;
@@ -3668,15 +3674,20 @@ async function fetchLogs() {
         }
       } catch { /* 第一次失敗讓後續 polling 補，不阻斷 */ }
     }
+    // sessionId：背景每次啟動都不同的識別碼（lib/logger.js）。帶上次拿到的值回去，背景發現
+    // 對不上（service worker 重啟過、序號已從 0 重編）就不看 afterSeq，整個 buffer 從頭給——
+    // 重啟後到這次輪詢之間新紀錄不論多少筆都不會漏（appendLogs 會去重，不會重複顯示）
     let res = await browser.runtime.sendMessage({
       type: 'GET_LOGS',
-      payload: { afterSeq: logLatestSeq },
+      payload: { afterSeq: logLatestSeq, sessionId: _logSessionId },
     });
     if (!res?.ok) return;
+    if (typeof res.sessionId === 'string' && res.sessionId) _logSessionId = res.sessionId;
     // 背景 service worker 重啟後序號從 0 重新編（清除紀錄不會重編）。回來的最新序號比手上的
     // 小 = 重啟過：用舊序號當門檻會把重啟後的前幾筆全濾掉，而且門檻一降回新序號，那幾筆就
     // 再也拉不到。改成從頭重拉整個 buffer（appendLogs 會去重，不會重複顯示）。
-    // 驗不到的情況：重啟後到下一次輪詢之間新紀錄已經比重啟前還多，序號看不出重啟過
+    // 這條只看序號，「重啟後新紀錄已經比重啟前還多」時看不出來——那種情況由上面的 sessionId 處理；
+    // 這條留著當背景沒回 sessionId 時的退路
     if (logLatestSeq > 0 && typeof res.latestSeq === 'number' && res.latestSeq < logLatestSeq) {
       logLatestSeq = 0;
       res = await browser.runtime.sendMessage({ type: 'GET_LOGS', payload: { afterSeq: 0 } });

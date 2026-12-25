@@ -28,6 +28,15 @@ const logBuffer = [];
 /** 自增序號，供 polling 差量拉取 */
 let logSeq = 0;
 
+/**
+ * 這一輪 service worker 的識別碼：每次啟動都不同。logSeq 與 logBuffer 都是記憶體狀態，
+ * service worker 一重啟就從 0 重編——差量拉取的前端（設定頁 Debug 分頁）手上的 afterSeq 是
+ * 「上一輪」的序號，拿來濾這一輪的 buffer 會把重啟後的前幾筆全部濾掉。光看序號大小分不出
+ * 「重啟後新紀錄已經比重啟前多」的情況，所以另給這個識別碼：前端每次把上次拿到的值帶回來，
+ * 對不上就代表換了一輪，getLogs 直接從頭給。
+ */
+const LOG_SESSION_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 // ─── 持久化 Log（v1.2.52）──────────────────────────────────
 // 只持久化效能 / 流程除錯相關分類，避免 storage 爆滿。
 // translate（v1.8.56 加入）：翻譯主流程的 main flow start / batch start / batch done /
@@ -179,15 +188,21 @@ export function debugLog(level, category, message, data) {
 /**
  * 取得 buffer 中 seq > afterSeq 的所有 log（差量拉取）。
  * @param {number} [afterSeq=0] 上次拉到的最大 seq
- * @returns {{ logs: Array, latestSeq: number }}
+ * @param {string} [clientSessionId] 前端上次拿到的 sessionId。有帶且與這一輪不同 = 前端的
+ *   afterSeq 是上一輪 service worker 的序號，不能拿來濾 → 當成 0，整個 buffer 都給
+ *   （前端自己去重）。沒帶（第一次拉、或不做差量的呼叫端）就照 afterSeq。
+ * @returns {{ logs: Array, latestSeq: number, sessionId: string }}
  */
-export function getLogs(afterSeq = 0) {
-  const filtered = afterSeq > 0
-    ? logBuffer.filter(e => e.seq > afterSeq)
+export function getLogs(afterSeq = 0, clientSessionId) {
+  const staleSession = typeof clientSessionId === 'string' && clientSessionId !== '' && clientSessionId !== LOG_SESSION_ID;
+  const from = staleSession ? 0 : afterSeq;
+  const filtered = from > 0
+    ? logBuffer.filter(e => e.seq > from)
     : logBuffer.slice();
   return {
     logs: filtered,
     latestSeq: logSeq,
+    sessionId: LOG_SESSION_ID,
   };
 }
 

@@ -41,7 +41,7 @@
         <div class="dropzone-icon">📄</div>
         <div class="dropzone-title" data-i18n="doc.upload.dropzone.title">拖放文件至此</div>
         <div class="dropzone-hint" data-i18n="doc.upload.dropzone.hint">或點擊選取檔案</div>
-        <input type="file" id="file-input" accept="application/pdf,.pdf,application/epub+zip,.epub,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain,.md,.markdown,text/markdown,.htm,.html,text/html,.srt,application/x-subrip,.vtt,text/vtt,.ass,.ssa" hidden>
+        <input type="file" id="file-input" hidden>
       </div>
 
       <div class="constraints">
@@ -199,7 +199,7 @@
       <div id="scan-empty" class="scan-empty" data-i18n="doc.epub.scan.empty" hidden>沒有發現一致性問題</div>
       <div id="scan-drift-wrap" hidden>
         <h3 class="scan-section-title" data-i18n="doc.epub.scan.drift.title">同一原文多種譯名</h3>
-        <p class="scan-hint" data-i18n="doc.epub.scan.drift.hint">選定要統一的譯名後按「套用」：其他譯名會在含該原文的段落中被取代，並回填全書術語表</p>
+        <p class="scan-hint" data-i18n="doc.epub.scan.drift.hint">選定要統一的譯名後按「套用」：其他譯名會在含該原文的段落中被取代；「加入術語表」會把選定譯名寫入術語表，後續翻譯優先採用、漏用時由本掃描把關</p>
         <div id="scan-drift-list"></div>
       </div>
       <div id="scan-compliance-wrap" hidden>
@@ -330,7 +330,7 @@
     <section id="stage-reader" class="stage" hidden>
       <div class="reader-toolbar">
         <span class="reader-toolbar-spacer"></span>
-        <span class="reader-zoom-group" title="調整顯示大小（50%-200%，用 CSS 縮放，canvas 解析度不變）" data-i18n-attr-title="doc.reader.zoom.title">
+        <span class="reader-zoom-group" title="調整顯示大小（25%-200%）" data-i18n-attr-title="doc.reader.zoom.title">
           <button id="reader-zoom-out" class="secondary-btn" type="button">−</button>
           <span id="reader-zoom-level" class="reader-zoom-level">100%</span>
           <button id="reader-zoom-in" class="secondary-btn" type="button">+</button>

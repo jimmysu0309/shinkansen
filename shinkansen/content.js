@@ -949,13 +949,10 @@
 
     // v1.8.0: Streaming 版 batch 0。透過 STREAMING_* onMessage listener 收 SW 推來的
     // first_chunk / segment / done / error / aborted 訊息。回傳兩個 promise 讓主流程協調：
-    //   firstChunkPromise：第一個 SSE chunk 抵達時 resolve（主流程在此時同步 dispatch batch 1+)
+    //   firstChunkPromise：背景的 STREAMING_FIRST_CHUNK 抵達時 resolve（主流程在此時同步 dispatch
+    //     batch 1+）。背景在送出 API 請求之前就送這則訊息，所以它代表「背景已開始」，不代表
+    //     API 已回應；API 有沒有回應由下面的看門狗分階段把關（SK.streamWatchdogMs）
     //   donePromise:streaming 完整結束（成功/失敗/abort）時 resolve/reject
-    // v1.9.21: timeout 從 1.5s → 3s。原 1.5s 來自 docs/excluded/planning/reports/streaming-probe Flash first_chunk
-    // 實測 936-991ms + 50% margin,但偶發網路 / API 高峰 / Pro 模型 TTFT 1-3s 容易誤判
-    // fallback(浪費已產生 token + 多等 ~1.5s)。3s 留 200% margin,真正卡死的 case 也只
-    // 多等 1.5s 才 fallback 接住,trade-off 划算。
-    const FIRST_CHUNK_TIMEOUT_MS = 3000;
     const runBatch0Streaming = (job) => {
       const streamId = `stream_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
       const t0 = Date.now();
@@ -978,19 +975,21 @@
       // STREAMING_DONE / ERROR 永不到 → donePromise 永久 pending → 整頁卡在「翻譯中」結束不了。
       // 每收到本 stream 任何訊息重置計時;逾時 → 通知 SW abort(止血 + 省 token)+ reject
       // donePromise 讓呼叫端走既有 mid-failure non-streaming fallback。
-      // 20s:健康串流 chunk 間距 < 1s,20s 無動靜視為卡死。SK._streamIdleTimeoutMs 為
-      // regression spec 縮短逾時的 override seam(與 YT 共用同一 seam)。
-      const STREAM_IDLE_TIMEOUT_MS = 20000;
+      // 逾時長度依階段不同（waiting / started / streaming，見 content-ns.js SK.streamWatchdogMs）：
+      // 首段譯文到達前用較短的上限，API 卡住時頁首不必空等到 20 秒。
       let _idleTimer = null;
+      let _wdStage = 'waiting';
+      let _wdSlowStart = false;
       const _resetIdleWatchdog = () => {
         clearTimeout(_idleTimer);
         _idleTimer = setTimeout(() => {
           try { browser.runtime.onMessage.removeListener(onMessage); } catch (_) {}
-          SK.sendLog('warn', 'translate', `batch 1/${jobs.length} streaming idle watchdog fired (stall / SW dead mid-stream?)`, { streamId });
+          // _anomaly：首段譯文到達前就逾時（背景沒動或 API 卡住）進低流量異常 ring 供事後排查
+          SK.sendLog('warn', 'translate', `batch 1/${jobs.length} streaming idle watchdog fired (stall / SW dead mid-stream?)`, { streamId, stage: _wdStage, ...(_wdStage !== 'streaming' ? { _anomaly: true } : {}) });
           SK.safeSendMessage({ type: 'STREAMING_ABORT', payload: { streamId } }).catch(() => {});
           firstChunkResolve(false);
           doneReject(new Error('streaming idle timeout'));
-        }, SK._streamIdleTimeoutMs || STREAM_IDLE_TIMEOUT_MS);
+        }, SK.streamWatchdogMs(_wdStage, _wdSlowStart));
       };
       const _clearIdleWatchdog = () => { clearTimeout(_idleTimer); _idleTimer = null; };
 
@@ -1038,6 +1037,13 @@
 
       const onMessage = (message) => {
         if (!message || message.payload?.streamId !== streamId) return;
+        // 階段推進要在重置計時之前（新階段的上限從這則訊息起算）
+        if (message.type === 'STREAMING_FIRST_CHUNK' && _wdStage === 'waiting') {
+          _wdStage = 'started';
+          _wdSlowStart = !!message.payload.slowStart;
+        } else if (message.type === 'STREAMING_SEGMENT' && !message.payload.fromCache) {
+          _wdStage = 'streaming';
+        }
         _resetIdleWatchdog(); // 本 stream 有任何動靜 = SW 還活著、串流還在進
         if (message.type === 'STREAMING_FIRST_CHUNK') {
           firstChunkResolve(true);
@@ -1190,11 +1196,9 @@
         doneReject(err);
       });
 
-      // first_chunk 3 秒 timeout fallback（FIRST_CHUNK_TIMEOUT_MS）
-      const firstChunkOrTimeout = Promise.race([
-        firstChunkPromise.then((v) => ({ kind: v ? 'first_chunk' : 'failed' })),
-        new Promise((r) => setTimeout(() => r({ kind: 'timeout' }), FIRST_CHUNK_TIMEOUT_MS)),
-      ]);
+      // 等不到 FIRST_CHUNK 的情況由看門狗的 waiting 階段處理（逾時 → firstChunkResolve(false)
+      // → 'failed'），不另設計時器
+      const firstChunkOrTimeout = firstChunkPromise.then((v) => ({ kind: v ? 'first_chunk' : 'failed' }));
 
       return { firstChunkOrTimeout, donePromise, streamId, cleanup: () => { _clearIdleWatchdog(); detachAbortListener(); try { browser.runtime.onMessage.removeListener(onMessage); } catch (_) {} } };
     };
@@ -1299,13 +1303,9 @@
           await parallelP;
           SK.sendLog('info', 'translate', 'after await parallelP', { t: Date.now() - tu_entry, doneSoFar: done });
         } else {
-          // first_chunk 1.5s 沒到（timeout 或 STREAMING_ERROR 在 first_chunk 前發生）
-          // → 中斷 streaming,fallback 走 v1.7.x 序列 batch 0 + 並行 batch 1+
+          // FIRST_CHUNK 沒到（看門狗 waiting 階段逾時，或 STREAMING_ERROR 在 first_chunk 前發生）
+          // → fallback 走 v1.7.x 序列 batch 0 + 並行 batch 1+。逾時那條已由看門狗送過 STREAMING_ABORT
           stream.cleanup();
-          if (r.kind === 'timeout') {
-            SK.sendLog('warn', 'translate', 'streaming first_chunk timeout, falling back to non-streaming', { streamId: stream.streamId, _anomaly: true });
-            SK.safeSendMessage({ type: 'STREAMING_ABORT', payload: { streamId: stream.streamId } }).catch(() => {});
-          }
           batch0NeedsFallback = true;
         }
       } else {

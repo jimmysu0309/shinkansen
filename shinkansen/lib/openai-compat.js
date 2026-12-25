@@ -29,7 +29,7 @@ import { DELIMITER, MARKER_COMPACT, MARKER_STRONG, packChunks, buildEffectiveSys
 // v1.6.18: thinking 控制 mapping（各家 provider 的 thinking schema 不同，統一成
 // thinkingLevel 'auto/off/low/medium/high' + extraBodyJson 進階透傳）
 import { buildThinkingPayload, detectProvider } from './openai-compat-thinking.js';
-import { codedError } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
+import { codedError, markIfAuthFailure } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
 
 import {
   DEFAULT_TIMEOUT_RETRIES, fetchWithRetry, readJsonBody, alignAndFallback, runChunkedBatch, emptyContentError, parseLlmJson, emptyUsage,
@@ -182,11 +182,33 @@ export function buildRequestBody({ apiFormat, system, user, extra }) {
 }
 
 /**
+ * 取出回應 body 裡 error 欄位的訊息（字串或 { message, code, … } 物件）；沒有 error 回 null。
+ * 物件沒有 message 時退回 code / type，再沒有就給序列化後的前 200 字——總之不回空字串，
+ * 讓呼叫端能用「有沒有值」判斷 body 是否帶錯誤。
+ */
+function bodyErrorMessage(e) {
+  if (e == null || e === false) return null;
+  if (typeof e === 'string') return e.trim() || null;
+  if (typeof e !== 'object') return String(e);
+  if (typeof e.message === 'string' && e.message.trim()) return e.message.trim();
+  if (e.code != null && e.code !== '') return `error code: ${e.code}`;
+  if (typeof e.type === 'string' && e.type) return `error type: ${e.type}`;
+  let dump = '';
+  try { dump = JSON.stringify(e); } catch (_) { /* 循環參照等 → 用通用訊息 */ }
+  return dump && dump !== '{}' ? dump.slice(0, 200) : 'unknown error';
+}
+
+/**
  * 從回應 JSON 抽 text / finishReason / usage，兩種格式正規化成同一個形狀。
  * finishReason 對齊 Chat Completions 的字彙：輸出撞上限一律是 'length'（alignAndFallback
  * 的「截斷不採信」只認這個值）。
  * @returns {{ text: string, finishReason: string, usage: {inputTokens:number,outputTokens:number,cachedTokens:number}, itemCount: number, failure: string|null }}
- *   failure：HTTP 200 但 Responses 的 status 是 'failed' 時的錯誤訊息，其餘為 null
+ *   failure：HTTP 200 但其實失敗時的錯誤訊息，其餘為 null。兩種情況：
+ *     - Responses 的 status 是 'failed'
+ *     - 沒有任何文字輸出、body 卻帶 error（頂層 error，或 Chat Completions 的 choices[0].error）。
+ *       轉接多家模型的服務在上游失敗（額度用盡、模型下線、上游逾時）時常見這種「HTTP 200 + error」
+ *       回應；不處理的話會落到「回傳空內容」，使用者看不到真正的原因。
+ *     有文字輸出時一律採用文字、不看 error 欄位。
  */
 export function parseResponseBody(json, apiFormat) {
   if (normalizeApiFormat(apiFormat) === 'responses') {
@@ -217,16 +239,19 @@ export function parseResponseBody(json, apiFormat) {
         cachedTokens: u.input_tokens_details?.cached_tokens || 0,
       },
       itemCount: items.length,
-      failure: status === 'failed' ? (json?.error?.message || 'response status: failed') : null,
+      failure: status === 'failed'
+        ? (json?.error?.message || 'response status: failed')
+        : (!text ? bodyErrorMessage(json?.error) : null),
     };
   }
   const choice = json?.choices?.[0];
+  const chatText = normalizeMessageContent(choice?.message?.content);
   return {
-    text: normalizeMessageContent(choice?.message?.content),
+    text: chatText,
     finishReason: choice?.finish_reason || 'unknown',
     usage: parseOpenAiUsage(json?.usage),
     itemCount: json?.choices?.length || 0,
-    failure: null,
+    failure: !chatText ? (bodyErrorMessage(json?.error) || bodyErrorMessage(choice?.error)) : null,
   };
 }
 
@@ -370,7 +395,7 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
     const errMsg = json?.error?.message || `HTTP ${resp.status}`;
     const label = dropped.length ? `openai-compat error (after ${dropped.join(' + ')} retry)` : 'openai-compat error';
     await debugLog('error', 'api', label, { status: resp.status, elapsed: ms, error: errMsg });
-    throw new Error(errMsg);
+    throw markIfAuthFailure(new Error(errMsg), resp.status, json);
   }
 
   // 抽 text / finishReason / usage（依 API 格式，見 parseResponseBody）
@@ -380,7 +405,8 @@ async function translateChunk(texts, settings, glossary, fixedGlossary, forbidde
   const parsed = parseResponseBody(json, apiFormat);
   const { text, finishReason, usage: chunkUsage } = parsed;
 
-  // Responses 格式：HTTP 200 但 status 為 failed（生成階段出錯）
+  // HTTP 200 但其實失敗：Responses 的 status 為 failed（生成階段出錯），或 body 帶 error 且沒有任何
+  // 文字輸出（見 parseResponseBody 的 failure）。回報 API 給的真正錯誤訊息，不落到下面的「回傳空內容」
   if (parsed.failure) {
     await debugLog('error', 'api', 'openai-compat response failed', { elapsed: ms, error: parsed.failure });
     const err = new Error(parsed.failure);
@@ -540,10 +566,11 @@ export async function extractGlossary(compressedText, settings) {
   }
   const ms = Date.now() - t0;
   const u = json?.usage || {};
-  const { text: rawText, finishReason, usage } = parseResponseBody(json, apiFormat);
+  const { text: rawText, finishReason, usage, failure } = parseResponseBody(json, apiFormat);
 
-  if (!resp.ok) {
-    const errMsg = json?.error?.message || `HTTP ${resp.status}`;
+  // HTTP 非 2xx，或 HTTP 200 但 body 帶 error 且沒有文字輸出（同主翻譯，見 parseResponseBody 的 failure）
+  if (!resp.ok || failure) {
+    const errMsg = (resp.ok ? failure : json?.error?.message) || `HTTP ${resp.status}`;
     await debugLog('error', 'glossary', 'openai-compat glossary extraction failed (API)', { status: resp.status, error: errMsg, elapsed: ms });
     return { glossary: [], usage, _diag: `API error ${resp.status}: ${errMsg}` };
   }

@@ -29,6 +29,11 @@
 
 import { collectChapterBlocks, getSerializerSK, EPUB_LIMITS, HAS_LETTER_RE } from './epub-engine.js';
 import { pickBlockOutput, editedHtmlToPlain, buildAnnotationRegex, escapeRegExp } from './block-output.js';
+import { detectDocFormat, docExtRegex, docDefaultExt } from './doc-kinds.js';
+
+// 本引擎處理的格式（格式 id = doc.kind）；副檔名 / MIME 的事實在 doc-kinds.js
+const TEXT_DOC_FORMATS = ['txt', 'md', 'html'];
+const TEXT_DOC_EXT_RE = docExtRegex(TEXT_DOC_FORMATS);
 // epub-writer 走 lazy import（buildTranslatedHtmlDoc 內）：該檔頂層有
 // new XMLSerializer()，頂層 import 會讓 Node 端 unit spec 無法載入本模組
 //（txt / md / CSV 解析是純函式，unit 測試直接 import 驗）
@@ -43,15 +48,7 @@ export class DocFileParseError extends Error {
 
 // ─── 檔案類型偵測 / preflight ─────────────────────────────
 export function detectDocFileKind(file) {
-  const name = (file && file.name) || '';
-  if (/\.txt$/i.test(name)) return 'txt';
-  if (/\.(md|markdown)$/i.test(name)) return 'md';
-  if (/\.html?$/i.test(name)) return 'html';
-  const type = (file && file.type) || '';
-  if (type === 'text/plain') return 'txt';
-  if (type === 'text/markdown') return 'md';
-  if (type === 'text/html') return 'html';
-  return null;
+  return detectDocFormat(file, TEXT_DOC_FORMATS);
 }
 
 export function preflightDocFile(file) {
@@ -493,7 +490,7 @@ export function parseMdStructure(text) {
 // ─── doc 組裝（txt / md 共用；subtitle-engine 字幕檔亦重用）──────
 function baseName(filename, kind) {
   // 其他 kind（subtitle-engine 的字幕檔）剝任一副檔名
-  const re = kind === 'html' ? /\.html?$/i : kind === 'md' ? /\.(md|markdown)$/i : kind === 'txt' ? /\.txt$/i : /\.[^.]+$/;
+  const re = TEXT_DOC_FORMATS.includes(kind) ? docExtRegex([kind]) : /\.[^.]+$/;
   return (filename || '').replace(re, '') || (filename || 'document');
 }
 
@@ -743,8 +740,8 @@ export function forceUtf8CharsetDeclaration(htmlDoc) {
 /** 下載檔名：<原檔名>-shinkansen.<原副檔名>（與 EPUB 的 -shinkansen 慣例一致） */
 export function translatedDocFilename(originalName, kind) {
   const name = originalName || 'document';
-  const m = name.match(/\.(txt|md|markdown|html?)$/i);
-  const ext = m ? m[0] : (kind === 'html' ? '.html' : kind === 'md' ? '.md' : '.txt');
+  const m = name.match(TEXT_DOC_EXT_RE);
+  const ext = m ? m[0] : docDefaultExt(TEXT_DOC_FORMATS.includes(kind) ? kind : 'txt');
   const base = m ? name.slice(0, -m[0].length) : name;
   return `${base}-shinkansen${ext}`;
 }

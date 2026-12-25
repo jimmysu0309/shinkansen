@@ -1,6 +1,9 @@
 // cache.js — 持久化翻譯快取
-// 存在 browser.storage.local,key 為 SHA-1(原文） 加 'tc_' 前綴。
-// 版本變更時會由 background.js 主動呼叫 clearAll() 清空。
+// 存在 browser.storage.local，key 為 SHA-1（原文）加 'tc_' 前綴，後面接 background 組好的後綴
+//（引擎 / 模型 / 術語表 hash 等，見 background.js buildCacheKeySuffix）。
+// 版本變更「不」清快取（v1.8.45 起，見檔尾 checkVersionAndClear）：累積的譯文跨版本保留。
+// 要清只有三條路：使用者手動清除（clearAll / clearDocTranslationCache）、配額將滿時的 LRU 淘汰、
+// 以及修正會改變譯文時由 background 啟動流程跑的一次性清除（runClearMigrationsOnce）。
 //
 // v0.85: 新增 LRU 淘汰機制。快取值從純字串改為 { v: 譯文, t: 時間戳 } 結構，
 // 寫入時若 browser.storage.local 配額滿，依時間戳排序刪除最舊的條目騰出空間。
@@ -145,13 +148,11 @@ function extractTimestamp(stored) {
 
 /**
  * LRU 淘汰：刪除最舊的快取條目，騰出至少 targetBytes 空間。
- * 只淘汰 tc_ 和 gloss_ 前綴的快取條目，不動其他 storage 資料。
- *
- * v1.8.14: preFetchedAll 可由呼叫端傳入既已 get(null) 的 entries,避免
- * proactiveEvictionCheck 內「getCacheUsageBytes 一次 + evictOldest 又一次」雙掃。
+ * 只淘汰 tc_ / gloss_ / scanr_ 前綴的快取條目，不動其他 storage 資料。
+ * 排序要用每筆的時間戳，所以這裡必須把值一起讀進來（不能只列 key）。
  */
-async function evictOldest(targetBytes, preFetchedAll = null) {
-  const all = preFetchedAll || await browser.storage.local.get(null);
+async function evictOldest(targetBytes) {
+  const all = await browser.storage.local.get(null);
   const cacheEntries = [];
   for (const [key, value] of Object.entries(all)) {
     if (key.startsWith(KEY_PREFIX) || key.startsWith(GLOSSARY_PREFIX) || key.startsWith(SCAN_PREFIX)) {
@@ -422,11 +423,29 @@ export async function setScanRenderings(inputHash, renderings) {
 export { hashText };
 
 /**
+ * 列出 storage.local 目前所有 key。
+ * 有原生 getKeys()（只回 key 清單、不載值）就用它；沒有或失敗時退回 get(null) 取 key。
+ * 只需要「有哪些 key」的呼叫端一律走這支，不要為了列 key 把整池（可達 9.5MB）反序列化進記憶體。
+ */
+async function listStorageKeys() {
+  const area = browser.storage.local;
+  if (typeof area.getKeys === 'function') {
+    try {
+      const keys = await area.getKeys();
+      if (Array.isArray(keys)) return keys;
+    } catch (_) {
+      // 落回全表讀取（下方）
+    }
+  }
+  return Object.keys(await area.get(null));
+}
+
+/**
  * 清除所有翻譯快取與術語表快取（保留版本標記等其他 local storage 內容）。
  */
 export async function clearAll() {
-  const all = await browser.storage.local.get(null);
-  const toRemove = Object.keys(all).filter(k => k.startsWith(KEY_PREFIX) || k.startsWith(GLOSSARY_PREFIX) || k.startsWith(SCAN_PREFIX));
+  const allKeys = await listStorageKeys();
+  const toRemove = allKeys.filter(k => k.startsWith(KEY_PREFIX) || k.startsWith(GLOSSARY_PREFIX) || k.startsWith(SCAN_PREFIX));
   if (toRemove.length) {
     await browser.storage.local.remove(toRemove);
   }
@@ -494,118 +513,94 @@ export async function stats() {
  * @returns {Promise<number>} 清除的 entry 數
  */
 export async function clearDocTranslationCache() {
-  const all = await browser.storage.local.get(null);
+  const allKeys = await listStorageKeys();
   // v2.0.11: bookgloss_ 是 EPUB 全書術語表持久化 key(translate-doc 頁寫入)，
   // 屬文件翻譯 cache 範疇，「清除文件翻譯快取」一併清
-  const docKeys = Object.keys(all).filter((k) =>
-    /^tc_[0-9a-f]{40}(?:_oc)?_doc(?:_|$)/.test(k) || k.startsWith('bookgloss_'));
+  const docKeys = allKeys.filter((k) => DOC_TC_KEY_RE.test(k) || k.startsWith('bookgloss_'));
   if (docKeys.length > 0) {
     await browser.storage.local.remove(docKeys);
   }
   return docKeys.length;
 }
 
+// ─── 一次性清除 migration ─────────────────────────────────
+// 修正會改變譯文、而 cache key 又不含該修正時（提示改寫、寫過錯譯文的 bug 等），舊譯文會一直
+// cache hit，使用者升級後看不到修正——由 background 啟動流程跑一次清除。每個 migration 是
+// 「一個旗標 key + 一個清除範圍」：旗標在 storage.local 設過後不再清，啟動流程的三個觸發點
+//（sw-init / onStartup / onInstalled）重複呼叫也只清一次。
+//
+// 清除範圍（scope）只有下面四種，比對一律錨定在 sha1 之後的第一格（cacheTag 緊接 sha1，
+// 結構見 clearDocTranslationCache 上方註解），不可寫成不錨定的 /_gt/、/_doc/：
+//   translation   所有 tc_*（術語表 gloss_ / bookgloss_ 不動）。網頁與文件共用 tc_ 前綴，
+//                 提示協定整體變動時用。
+//   googleMt      只清 Google 翻譯（tc_<sha1>_gt[_drive|_yt|_lang<x>…]）。AI 翻譯已付費的
+//                 譯文（''、'_yt'、'_oc_*'、'_doc' 等）不動。
+//   doc           只清 LLM 文件翻譯（cacheTag '_doc' / '_oc_doc'）。網頁、字幕、Google 翻譯、
+//                 術語表（含 EPUB 全書術語表 bookgloss_）不動。
+//   pageSubtitle  tc_* 當中不屬於 LLM 文件翻譯的全部（網頁 + 影片字幕 + Google 翻譯）。整本書
+//                 重翻成本高，文件翻譯另由 doc 範圍視需要處理。
+const DOC_TC_KEY_RE = /^tc_[0-9a-f]{40}(?:_oc)?_doc(?:_|$)/;
+const GOOGLE_MT_TC_KEY_RE = /^tc_[0-9a-f]{40}_gt/;
+const MIGRATION_SCOPE_MATCHERS = {
+  translation: (k) => k.startsWith(KEY_PREFIX),
+  googleMt: (k) => GOOGLE_MT_TC_KEY_RE.test(k),
+  doc: (k) => DOC_TC_KEY_RE.test(k),
+  pageSubtitle: (k) => k.startsWith(KEY_PREFIX) && !DOC_TC_KEY_RE.test(k),
+};
+
 /**
- * 一次性 migration:清掉所有 tc_* 翻譯 cache(不含 glossary_*)。
- * flagKey 在 storage.local 設過後不再清,確保 onInstalled / onStartup 兩處
- * 都呼叫也只跑一次。W7(PDF inline rich text marker)用此清掉舊 plainText
- * sha1 對應的 cache,讓所有 PDF 重新打 API。網頁 cache 共用 tc_ 前綴無法精準
- * 分,一併清掉是 W7 prompt 變動的代價。
+ * 一次跑多個一次性清除 migration：所有旗標一次讀完，全部跑過就直接返回（冷啟動的常態，
+ * 只花一次 storage 讀取）；有待跑的才列一次 key，各 migration 依序從同一份清單挑出自己
+ * 範圍內的 key 刪掉、再設旗標。單一 migration 失敗只影響它自己（旗標不設，下次啟動再試）。
  *
+ * @param {Array<{flagKey: string, scope: 'translation'|'googleMt'|'doc'|'pageSubtitle'}>} migrations
+ * @returns {Promise<Array<{flagKey: string, cleared: number, ranMigration: boolean, error?: Error}>>}
+ *          與輸入等長、同順序
+ */
+export async function runClearMigrationsOnce(migrations) {
+  if (!migrations.length) return [];
+  const flagged = await browser.storage.local.get(migrations.map((m) => m.flagKey));
+  let remainingKeys = null; // 第一個待跑的 migration 才去列 key
+  const results = [];
+  for (const m of migrations) {
+    if (flagged[m.flagKey]) {
+      results.push({ flagKey: m.flagKey, cleared: 0, ranMigration: false });
+      continue;
+    }
+    try {
+      const match = MIGRATION_SCOPE_MATCHERS[m.scope];
+      if (!match) throw new Error(`unknown migration scope: ${m.scope}`);
+      if (remainingKeys === null) remainingKeys = await listStorageKeys();
+      const hit = remainingKeys.filter(match);
+      if (hit.length > 0) {
+        await browser.storage.local.remove(hit);
+        const gone = new Set(hit);
+        remainingKeys = remainingKeys.filter((k) => !gone.has(k));
+      }
+      await browser.storage.local.set({ [m.flagKey]: true });
+      results.push({ flagKey: m.flagKey, cleared: hit.length, ranMigration: true });
+    } catch (error) {
+      results.push({ flagKey: m.flagKey, cleared: 0, ranMigration: false, error });
+    }
+  }
+  return results;
+}
+
+async function migrateClearOnce(flagKey, scope) {
+  const [r] = await runClearMigrationsOnce([{ flagKey, scope }]);
+  if (r.error) throw r.error;
+  return { cleared: r.cleared, ranMigration: r.ranMigration };
+}
+
+/**
+ * 以下四支是單一 migration 的入口（範圍說明見上方 MIGRATION_SCOPE_MATCHERS）。
  * @param {string} flagKey 例 '__shinkansen_w7_cache_migrated'
  * @returns {Promise<{ cleared: number, ranMigration: boolean }>}
  */
-export async function migrateClearTranslationCacheOnce(flagKey) {
-  const flagged = await browser.storage.local.get(flagKey);
-  if (flagged[flagKey]) return { cleared: 0, ranMigration: false };
-  const all = await browser.storage.local.get(null);
-  const tcKeys = Object.keys(all).filter((k) => k.startsWith(KEY_PREFIX));
-  if (tcKeys.length > 0) {
-    await browser.storage.local.remove(tcKeys);
-  }
-  await browser.storage.local.set({ [flagKey]: true });
-  return { cleared: tcKeys.length, ranMigration: true };
-}
-
-/**
- * 一次性 migration:只清掉 Google MT 路徑的翻譯 cache(tc_<sha1>_gt[...])。
- * Gemini / openai-compat 路徑(tc_<sha1>'' / _yt / _doc / _oc_*)不動,避免使用者
- * 為了清 Google MT garbage 損失 Gemini 已付費翻譯結果。
- *
- * 觸發時機:v1.9.8 修了「混批 Google MT 把英文段攪成 garbage」(英文殘骸 +
- * 漢字殘渣),這類 garbage 已寫進 cache。新版只阻止下一次 fetch 被混批拖垮,
- * 既有 garbage entry 還躺在 storage,SPA rescan / 重翻同頁撈 cache hit 仍會
- * 直接吐 garbage。本 migration 一次性掃掉 Google MT cache,讓所有 Google MT
- * 翻譯下次重打 API 走新分群路徑。Gemini cache 不受影響。
- *
- * Key 結構:`tc_<sha1 40 hex>_gt[_drive|_yt|_lang<x>...]`。
- * 過濾用正則 /^tc_[0-9a-f]{40}_gt/ 從 sha1 後第一格認 `_gt` 邊界,Gemini /
- * openai-compat 等其他 provider suffix(''/'_yt'/'_oc_yt'/'_doc' etc.)不會誤刪。
- *
- * @param {string} flagKey 例 '__shinkansen_v198_google_mt_cache_cleared'
- * @returns {Promise<{ cleared: number, ranMigration: boolean }>}
- */
-export async function migrateClearGoogleMtCacheOnce(flagKey) {
-  const flagged = await browser.storage.local.get(flagKey);
-  if (flagged[flagKey]) return { cleared: 0, ranMigration: false };
-  const all = await browser.storage.local.get(null);
-  const gtRe = /^tc_[0-9a-f]{40}_gt/;
-  const gtKeys = Object.keys(all).filter((k) => gtRe.test(k));
-  if (gtKeys.length > 0) {
-    await browser.storage.local.remove(gtKeys);
-  }
-  await browser.storage.local.set({ [flagKey]: true });
-  return { cleared: gtKeys.length, ranMigration: true };
-}
-
-/**
- * 一次性 migration：只清掉 LLM 文件翻譯（PDF / EPUB 等）的翻譯 cache（cacheTag '_doc' / '_oc_doc'）。
- * 網頁、字幕、Google MT、術語表（含 EPUB 全書術語表 bookgloss_）都不動。
- *
- * 用在文件翻譯專用的提示變動時：cache key 不含提示文字，舊提示產的譯文會一直 cache hit，
- * 使用者升級後看不到修正。清的範圍只限文件翻譯，不讓使用者為此損失網頁翻譯的快取。
- * 比對方式與 clearDocTranslationCache 相同（cacheTag 緊接在 sha1 之後，錨定比對）。
- *
- * @param {string} flagKey 例 '__shinkansen_v269_doc_cache_cleared'
- * @returns {Promise<{ cleared: number, ranMigration: boolean }>}
- */
-export async function migrateClearDocTranslationCacheOnce(flagKey) {
-  const flagged = await browser.storage.local.get(flagKey);
-  if (flagged[flagKey]) return { cleared: 0, ranMigration: false };
-  const all = await browser.storage.local.get(null);
-  const docRe = /^tc_[0-9a-f]{40}(?:_oc)?_doc(?:_|$)/;
-  const docKeys = Object.keys(all).filter((k) => docRe.test(k));
-  if (docKeys.length > 0) {
-    await browser.storage.local.remove(docKeys);
-  }
-  await browser.storage.local.set({ [flagKey]: true });
-  return { cleared: docKeys.length, ranMigration: true };
-}
-
-/**
- * 一次性 migration：清掉網頁翻譯與影片字幕的翻譯 cache（tc_* 當中不屬於 LLM 文件翻譯的全部）。
- * LLM 文件翻譯（cacheTag '_doc' / '_oc_doc'）、術語表（含 EPUB 全書術語表 bookgloss_）都不動——
- * 整本書的譯文重翻成本高，文件翻譯的快取另由 migrateClearDocTranslationCacheOnce 視需要處理。
- *
- * 用在網頁 / 字幕路徑累積了一批會改變譯文的修正時：cache key 不含這些修正，舊譯文會一直
- * cache hit，使用者升級後看不到修正。
- * 「是不是文件翻譯」的比對方式與 clearDocTranslationCache 相同（cacheTag 緊接在 sha1 之後，錨定比對）。
- *
- * @param {string} flagKey 例 '__shinkansen_v270_page_subtitle_cache_cleared'
- * @returns {Promise<{ cleared: number, ranMigration: boolean }>}
- */
-export async function migrateClearPageAndSubtitleCacheOnce(flagKey) {
-  const flagged = await browser.storage.local.get(flagKey);
-  if (flagged[flagKey]) return { cleared: 0, ranMigration: false };
-  const all = await browser.storage.local.get(null);
-  const docRe = /^tc_[0-9a-f]{40}(?:_oc)?_doc(?:_|$)/;
-  const keys = Object.keys(all).filter((k) => k.startsWith(KEY_PREFIX) && !docRe.test(k));
-  if (keys.length > 0) {
-    await browser.storage.local.remove(keys);
-  }
-  await browser.storage.local.set({ [flagKey]: true });
-  return { cleared: keys.length, ranMigration: true };
-}
+export function migrateClearTranslationCacheOnce(flagKey) { return migrateClearOnce(flagKey, 'translation'); }
+export function migrateClearGoogleMtCacheOnce(flagKey) { return migrateClearOnce(flagKey, 'googleMt'); }
+export function migrateClearDocTranslationCacheOnce(flagKey) { return migrateClearOnce(flagKey, 'doc'); }
+export function migrateClearPageAndSubtitleCacheOnce(flagKey) { return migrateClearOnce(flagKey, 'pageSubtitle'); }
 
 /**
  * 比對 manifest 版本與儲存版本,版本變更時更新標記。
