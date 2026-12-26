@@ -38,7 +38,7 @@ Shinkansen 整合下列第三方軟體與字型，本檔列出來源、授權與
 
 ### Chart.js
 
-- **用途**：options 用量明細分頁的 token / 費用圖表繪製
+- **用途**：options 用量紀錄分頁的 token / 費用圖表繪製
 - **檔案**：`shinkansen/lib/vendor/chart.min.js`（Chart.js v4.5.1）
 - **來源**：Chart.js Contributors（github.com/chartjs/Chart.js）
 - **授權**：MIT License

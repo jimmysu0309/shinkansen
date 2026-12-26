@@ -343,7 +343,7 @@
 
     // ── options 金額顯示幣值 ─────────────────────────────
     'options.currency.heading': '金額顯示幣值',
-    'options.currency.intro': '影響翻譯完成通知、工具列圖示累計、用量明細分頁的金額顯示。內部計價仍以美金為基準，只在顯示時換算',
+    'options.currency.intro': '影響翻譯完成通知、工具列圖示累計、用量紀錄分頁的金額顯示。內部計價仍以美金為基準，只在顯示時換算',
     'options.currency.usd': 'USD（美金）',
     'options.currency.twd': 'TWD（台幣）',
     'options.currency.rateLoading': '目前匯率讀取中⋯',
@@ -606,7 +606,7 @@
     'options.usage.colCost': '費用',
     'options.usage.sourceGlossary': '術語表',
     'options.usage.empty': '此期間沒有翻譯紀錄',
-    'options.usage.paginationAria': '用量明細分頁',
+    'options.usage.paginationAria': '用量紀錄分頁',
     'options.usage.pagePrev': '上一頁',
     'options.usage.pageNext': '下一頁',
     'options.usage.pageInfo': '第 {page} / {total} 頁（{count} 筆）',
@@ -1492,7 +1492,7 @@
 
     // ── options 金额显示币值 ─────────────────────────────
     'options.currency.heading': '金额显示币值',
-    'options.currency.intro': '影响翻译完成通知、工具栏图标累计、用量明细分页的金额显示。内部计价仍以美金为基准，只在显示时换算',
+    'options.currency.intro': '影响翻译完成通知、工具栏图标累计、用量记录分页的金额显示。内部计价仍以美金为基准，只在显示时换算',
     'options.currency.usd': 'USD（美金）',
     'options.currency.twd': 'TWD（台币）',
     'options.currency.rateLoading': '目前汇率读取中⋯',
@@ -1755,7 +1755,7 @@
     'options.usage.colCost': '费用',
     'options.usage.sourceGlossary': '术语表',
     'options.usage.empty': '此期间没有翻译记录',
-    'options.usage.paginationAria': '用量明细分页',
+    'options.usage.paginationAria': '用量记录分页',
     'options.usage.pagePrev': '上一页',
     'options.usage.pageNext': '下一页',
     'options.usage.pageInfo': '第 {page} / {total} 页（{count} 条）',
@@ -2639,7 +2639,7 @@
 
     // ── options currency ─────────────────────────────────
     'options.currency.heading': 'Currency display',
-    'options.currency.intro': 'Affects translation completion notification, toolbar icon total, and usage detail tab. Internal pricing is in USD, only converted on display',
+    'options.currency.intro': 'Affects translation completion notification, toolbar icon total, and usage history tab. Internal pricing is in USD, only converted on display',
     'options.currency.usd': 'USD',
     'options.currency.twd': 'TWD',
     'options.currency.rateLoading': 'Loading current rate…',
@@ -2902,7 +2902,7 @@
     'options.usage.colCost': 'Cost',
     'options.usage.sourceGlossary': 'Glossary',
     'options.usage.empty': 'No translation records in this period',
-    'options.usage.paginationAria': 'Usage detail pagination',
+    'options.usage.paginationAria': 'Usage history pagination',
     'options.usage.pagePrev': 'Previous',
     'options.usage.pageNext': 'Next',
     'options.usage.pageInfo': 'Page {page} / {total} ({count} records)',
@@ -4933,7 +4933,7 @@
 
     // ── options 금액 표시 통화 ─────────────────────────────
     'options.currency.heading': '금액 표시 통화',
-    'options.currency.intro': '번역 완료 알림, 도구 모음 아이콘 누적, 사용량 상세 탭의 금액 표시에 영향을 줍니다. 내부 가격은 USD 기준이며 표시 시에만 환산됩니다',
+    'options.currency.intro': '번역 완료 알림, 도구 모음 아이콘 누적, 사용 기록 탭의 금액 표시에 영향을 줍니다. 내부 가격은 USD 기준이며 표시 시에만 환산됩니다',
     'options.currency.usd': 'USD (미국 달러)',
     'options.currency.twd': 'TWD (타이완 달러)',
     'options.currency.rateLoading': '현재 환율 불러오는 중⋯',
@@ -5196,7 +5196,7 @@
     'options.usage.colCost': '비용',
     'options.usage.sourceGlossary': '용어집',
     'options.usage.empty': '이 기간에 번역 기록 없음',
-    'options.usage.paginationAria': '사용량 상세 페이지네이션',
+    'options.usage.paginationAria': '사용 기록 페이지네이션',
     'options.usage.pagePrev': '이전 페이지',
     'options.usage.pageNext': '다음 페이지',
     'options.usage.pageInfo': '{page} / {total} 페이지 ({count}건)',
