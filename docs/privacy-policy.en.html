@@ -113,14 +113,14 @@
   <p class="lang-switch"><a href="privacy-policy.html">繁體中文</a> | <strong>English</strong></p>
 
   <h1>Shinkansen Privacy Policy</h1>
-  <p class="subtitle">Last updated: December 24, 2026</p>
+  <p class="subtitle">Last updated: December 26, 2026</p>
 
   <div class="highlight">
     <strong>TL;DR:</strong> Shinkansen does not collect, store, or transmit any personal data to our servers. All your settings and data live only in your own browser.
   </div>
 
   <h2>1. About Shinkansen</h2>
-  <p>Shinkansen is a browser extension that translates foreign-language web pages, documents (PDF / EPUB / Word / TXT / Markdown / HTML / subtitle files), and YouTube and Google Drive video subtitles into your chosen target language (Traditional Chinese, Simplified Chinese, English, Japanese, Korean, Spanish, French, or German). Shinkansen performs translation through a translation engine you select; three engines are currently supported:</p>
+  <p>Shinkansen is a browser extension that translates foreign-language web pages, documents (PDF / EPUB / Word / TXT / Markdown / HTML / subtitle files), and YouTube, Google Drive and X (Twitter) video subtitles into your chosen target language (Traditional Chinese, Simplified Chinese, English, Japanese, Korean, Spanish, French, or German). Shinkansen performs translation through a translation engine you select; three engines are currently supported:</p>
   <ul>
     <li><strong>Google Gemini API</strong>: requires you to provide your own Gemini API Key</li>
     <li><strong>Google Translate</strong> (free): uses Google's unofficial public endpoint; no API Key required</li>
@@ -148,7 +148,7 @@
 
   <section>
     <h3>Translation Cache</h3>
-    <p>Already-translated web page segments and document segments are cached in <code>storage.local</code> to avoid redundant API calls. By default, Shinkansen does <em>not</em> auto-clear the cache on extension version updates (to prevent users from losing data); you can manually clear the translation cache from the toolbar icon menu or the document-translation page at any time.</p>
+    <p>Already-translated web page segments and document segments are cached in <code>storage.local</code> to avoid redundant API calls. Ordinary extension updates do <em>not</em> clear the cache (to prevent users from losing data). The few updates that change translation output clear the web page and video subtitle caches once automatically after upgrading (the document translation cache is left alone). You can manually clear the translation cache from the toolbar icon menu or the document-translation page at any time.</p>
   </section>
 
   <section>
@@ -194,7 +194,7 @@
       <tr>
         <td>Usage server configured by the user</td>
         <td>Usage and settings across devices (optional, off by default)</td>
-        <td>The access token of that server, the device name, and the time, domain, model, token counts, estimated cost and segment count of each translation. Full addresses and titles are included only if you turn on "Also upload full addresses and titles". Pressing "Save to server" also sends your translation settings (prompts, glossaries, forbidden terms, auto-translate sites and so on). API Keys, source text and translations are not included</td>
+        <td>The access token of that server, the device name, and the time, domain, model, token counts, estimated cost, segment count, character count, cache hits and duration of each translation. Full addresses and titles are included only if you turn on "Also upload full addresses and titles". Pressing "Save to server" also sends your translation settings (prompts, glossaries, forbidden terms, auto-translate sites and so on). API Keys, source text and translations are not included</td>
       </tr>
       <tr>
         <td><code>jimmysu0309.github.io</code></td>
@@ -214,6 +214,11 @@
       <tr>
         <td><code>youtube.googleapis.com</code></td>
         <td>Google Drive video subtitle translation: re-fetches the caption file the player has already loaded</td>
+        <td>The caption file URL, without login credentials</td>
+      </tr>
+      <tr>
+        <td><code>video.twimg.com</code></td>
+        <td>X (Twitter) video subtitle translation: re-fetches the caption file the player has already loaded</td>
         <td>The caption file URL, without login credentials</td>
       </tr>
       <tr>
@@ -242,7 +247,7 @@
 
   <section>
     <h3><code>&lt;all_urls&gt;</code> (access to all websites)</h3>
-    <p>Translation needs to read and modify the text content of arbitrary web pages, which requires this permission. The extension only modifies a page when you actively trigger a translation (or visit a domain on your auto-translate list). Additionally, automatic local Chinese-variant conversion is on by default: pages in the opposite Chinese variant are converted in place with a built-in dictionary, with no network access; it can be turned off in the toolbar icon menu.</p>
+    <p>Translation needs to read and modify the text content of arbitrary web pages, which requires this permission. The extension only translates page content when you actively trigger a translation (or visit a domain on your auto-translate list, or open a new tab from a page you have translated). Automatic video subtitle translation is on by default and translates subtitles on YouTube, Google Drive and X video pages, and the floating button, also on by default, is shown on every page; both can be turned off in settings. Additionally, automatic local Chinese-variant conversion is on by default: pages in the opposite Chinese variant are converted in place with a built-in dictionary, with no network access; it can be turned off in the toolbar icon menu.</p>
   </section>
 
   <section>

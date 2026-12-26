@@ -39,7 +39,7 @@ The key appears immediately, in the form `AIzaSy...` (around 39 characters). Cli
 
 ### Step 4 (optional): Add a billing method to lift free-tier limits
 
-The free tier has **RPD** (requests per day), **RPM** (requests per minute) and **TPM** (tokens per minute) limits. It's usually enough for everyday reading; add a card if you translate a lot or want advanced models such as Pro
+The free tier has **RPD** (requests per day), **RPM** (requests per minute) and **TPM** (tokens per minute) limits. It's usually enough for everyday reading; add a card if you translate a lot or want higher-tier models
 
 1. Open [Google AI Studio](https://aistudio.google.com/)
 2. Click "**Billing**" in the left menu → "**Set up billing**"

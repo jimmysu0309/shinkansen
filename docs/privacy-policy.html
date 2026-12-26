@@ -113,14 +113,14 @@
   <p class="lang-switch"><strong>繁體中文</strong> | <a href="privacy-policy.en.html">English</a></p>
 
   <h1>Shinkansen 隱私權政策</h1>
-  <p class="subtitle">最後更新：2026 年 12 月 24 日</p>
+  <p class="subtitle">最後更新：2026 年 12 月 26 日</p>
 
   <div class="highlight">
     <strong>簡短版：</strong>Shinkansen 不會收集、儲存或傳送任何個人資料到我們的伺服器。您的所有設定與資料都只存在您自己的瀏覽器中。
   </div>
 
   <h2>1. 關於 Shinkansen</h2>
-  <p>Shinkansen 是一款瀏覽器擴充功能，可將外語網頁、文件（PDF / EPUB / Word / TXT / Markdown / HTML / 字幕檔）、YouTube 與 Google Drive 影片字幕翻譯成多種目標語言（繁體中文、簡體中文、英文、日文、韓文、西班牙文、法文、德文）。Shinkansen 透過使用者選擇的翻譯引擎完成翻譯，目前支援三種：</p>
+  <p>Shinkansen 是一款瀏覽器擴充功能，可將外語網頁、文件（PDF / EPUB / Word / TXT / Markdown / HTML / 字幕檔）、YouTube、Google Drive 與 X（Twitter）影片字幕翻譯成多種目標語言（繁體中文、簡體中文、英文、日文、韓文、西班牙文、法文、德文）。Shinkansen 透過使用者選擇的翻譯引擎完成翻譯，目前支援三種：</p>
   <ul>
     <li><strong>Google Gemini API</strong>：需要使用者自備 Gemini API Key</li>
     <li><strong>Google Translate</strong>（免費）：透過 Google 的非官方公開端點，完全不需要 API Key</li>
@@ -148,7 +148,7 @@
 
   <section>
     <h3>翻譯快取</h3>
-    <p>已翻譯過的網頁段落與文件段落會快取在 <code>storage.local</code>，以避免重複呼叫 API。Shinkansen 預設不會在版本更新時自動清除快取（避免使用者掉資料）；您可以隨時在工具列圖示選單或翻譯文件頁手動清除翻譯快取。</p>
+    <p>已翻譯過的網頁段落與文件段落會快取在 <code>storage.local</code>，以避免重複呼叫 API。一般的版本更新不會清除快取（避免使用者掉資料）；少數會改變譯文的更新，會在升級後自動清除一次網頁與影片字幕的快取（文件翻譯的快取不動）。您可以隨時在工具列圖示選單或翻譯文件頁手動清除翻譯快取。</p>
   </section>
 
   <section>
@@ -194,7 +194,7 @@
       <tr>
         <td>使用者自行設定的用量伺服器</td>
         <td>跨裝置用量與跨裝置設定（選用，預設關閉）</td>
-        <td>該伺服器的存取 token、裝置名稱，以及每筆翻譯的時間、網域、模型、token 數、估算費用與段落數。只有您打開「同時上傳完整網址與標題」時才包含這兩項。按下「存到伺服器」時另含翻譯設定（提示詞、術語表、禁用詞清單、自動翻譯網站名單等）。不含 API Key、原文與譯文</td>
+        <td>該伺服器的存取 token、裝置名稱，以及每筆翻譯的時間、網域、模型、token 數、估算費用、段落數、字元數、快取命中數與耗時。只有您打開「同時上傳完整網址與標題」時才包含這兩項。按下「存到伺服器」時另含翻譯設定（提示詞、術語表、禁用詞清單、自動翻譯網站名單等）。不含 API Key、原文與譯文</td>
       </tr>
       <tr>
         <td><code>jimmysu0309.github.io</code></td>
@@ -214,6 +214,11 @@
       <tr>
         <td><code>youtube.googleapis.com</code></td>
         <td>Google Drive 影片字幕翻譯：重新抓取播放器已載入的字幕檔</td>
+        <td>該字幕檔的網址，不帶登入資訊</td>
+      </tr>
+      <tr>
+        <td><code>video.twimg.com</code></td>
+        <td>X（Twitter）影片字幕翻譯：重新抓取播放器已載入的字幕檔</td>
         <td>該字幕檔的網址，不帶登入資訊</td>
       </tr>
       <tr>
@@ -242,7 +247,7 @@
 
   <section>
     <h3><code>&lt;all_urls&gt;</code>（存取所有網站）</h3>
-    <p>翻譯功能需要讀取並修改任意網頁的文字內容，因此需要此權限。擴充功能只在您主動觸發翻譯（或開啟自動翻譯的網域）時才會介入頁面；另有預設開啟的本地簡繁自動轉換，在頁面為相反中文變體時以內建字典就地轉換，不連網、可在工具列圖示選單關閉。</p>
+    <p>翻譯功能需要讀取並修改任意網頁的文字內容，因此需要此權限。擴充功能只在您主動觸發翻譯（或開啟自動翻譯的網域、從已翻譯頁面開出的新分頁）時才會翻譯網頁內容；預設開啟的影片字幕自動翻譯會在 YouTube、Google Drive 與 X 的影片頁翻譯字幕，預設開啟的懸浮按鈕會顯示在每個網頁上，兩者都可在設定頁關閉。另有預設開啟的本地簡繁自動轉換，在頁面為相反中文變體時以內建字典就地轉換，不連網、可在工具列圖示選單關閉。</p>
   </section>
 
   <section>

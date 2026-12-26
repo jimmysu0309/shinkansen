@@ -112,7 +112,7 @@ This:
    no user data — every network request goes directly from the user's
    browser to the third-party endpoint the user chose (Gemini, Google
    Translate, a custom OpenAI-compatible endpoint, Instapaper, GitHub
-   release check, exchange rate, on-demand PDF fonts); no
+   release check, exchange rate, on-demand PDF fonts, video caption files); no
    Shinkansen-controlled server is involved. Full list in the privacy
    policy, section 4.)
 
@@ -212,8 +212,8 @@ categories and can be verified from the surrounding lines:
 | **Restore self-saved DOM (translation guard / restore)** | `content-spa.js`, `content.js`, `content-inject.js` | The string was previously read from the same element via `el.innerHTML` and saved to `STATE.translatedHTML` / `STATE.originalHTML`; it is written back to the same element. |
 | **Sanitized via `_escapeHtml` / `escapeHtml` / `escapeAttr`** | `content-youtube.js`, `options/options.js`, `popup/popup.js`, `content-toast.js`, `translate-doc/index.js` | Every interpolated value is escaped; tags in the template are developer-controlled literals. |
 | **Static template + i18n dictionary strings** | `lib/i18n.js` (`data-i18n-html` applier), `lib/i18n-content.js`, `translate-doc/reader.js`, `content-drive.js`, `content-floating-icon.js` (Shadow DOM markup) | Strings come from the bundled i18n dictionary or hardcoded markup; parameters are escaped by the `t()` helper. |
-| **Parse into a detached element** | `content-ns.js`, `translate-doc/block-output.js`, `translate-doc/epub-session-db.js`, `translate-doc/epub-writer.js` | HTML is parsed in a detached `div` (never attached to the page) to serialize / normalize it; the source is the extension's own translation output or the user's own edits made inside the extension UI. |
-| **Vendored library** | `lib/readability.js` | Upstream @mozilla/readability code, unchanged (see `THIRD-PARTY-NOTICES.md`). |
+| **Parse into a detached element** | `content-ns.js`, `translate-doc/block-output.js`, `translate-doc/epub-writer.js` | HTML is parsed in a detached `div` (never attached to the page) to serialize / normalize it; the source is the extension's own translation output or the user's own edits made inside the extension UI. |
+| **Vendored library** | `lib/readability.js` | Upstream @mozilla/readability code with three small local patches (search for `Shinkansen patch`); its `innerHTML` sites are upstream code (see `THIRD-PARTY-NOTICES.md`). |
 
 User input (translation source text, glossary entries, model names,
 domain whitelist entries) is always escaped via `escapeHtml` /
@@ -245,6 +245,6 @@ For convenience, the typical AMO source submission form answers:
 | Question | Answer |
 |---|---|
 | Do you use any tools to compile / minify / process source? | Yes — `jq` only, to patch four keys in `manifest.json`. No JS / CSS / HTML transformation. |
-| Are there any third-party libraries? | Yes, all vendored unmodified under `lib/vendor/` (PDF.js, pdf-lib + fontkit, Chart.js, fflate, opencc-js + OpenCC dictionaries, Noto Sans TC font) plus `lib/readability.js` (@mozilla/readability). Noto Sans SC / JP / KR fonts are downloaded at runtime from the project site, not bundled. Versions and licenses: `shinkansen/THIRD-PARTY-NOTICES.md`. |
+| Are there any third-party libraries? | Yes. Vendored unmodified under `lib/vendor/`: PDF.js, pdf-lib + fontkit, Chart.js, fflate, opencc-js + OpenCC dictionaries, Noto Sans TC font. `lib/readability.js` (@mozilla/readability) carries three small local patches, marked `Shinkansen patch`. Noto Sans SC / JP / KR fonts are downloaded at runtime from the project site, not bundled. Versions and licenses: `shinkansen/THIRD-PARTY-NOTICES.md`. |
 | Build environment | bash + jq + zip (any Linux / macOS / WSL) |
 | How to reproduce | `./firefox-build.sh` (see steps above) |

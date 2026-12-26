@@ -37,7 +37,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 | 功能區塊 | 狀態 | 簡述 |
 |---------|------|------|
-| 網頁翻譯 | ✅ | Option+S / Option+A（Gemini）/ Option+D（Google Translate）三組快速鍵；單語覆蓋 / 雙語對照雙模式；漸進分批注入；還原原文 |
+| 網頁翻譯 | ✅ | Option+S / Option+A（Gemini）/ Option+D（Google Translate）三組快速鍵；單語覆蓋 / 雙語對照雙模式；漸進分批注入；還原原文；含頁面內嵌的框架（iframe，§4.1） |
 | 雙語對照模式 | ✅ | 譯文以 wrapper 形式附在原段落後；4 種視覺標記；顯示模式同時決定字幕雙語與否 |
 | YouTube 字幕翻譯 | ✅ | 自動偵測字幕即時翻譯；自動以影片原始語言的字幕為翻譯來源（依自動字幕、原音音軌、影片標題判斷，避開 YouTube 自動翻譯與配音語言的字幕）；影片原音已是目標語言（例如中文影片、目標繁中）卻沒有明確標示為目標語言的字幕時（只有簡中、只標「中文」分不出繁簡，或只剩配音語言的字幕）不翻譯，並關掉字幕；影片沒有任何字幕時不會去打開字幕按鈕；ASR（自動字幕）AI 分句，送翻前拿掉 `[Music]` / `［笑聲］` / `♪` 等聲音敘述（髒話消音 `[ __ ]` 保留；人工字幕不動），譯文字幕統一比語音提前 1 秒出現；時間視窗批次；雙語 overlay；字幕大小與顏色跟隨原生設定；行動版 `m.youtube.com` 支援；`/watch` 與 `/live/<id>`（直播 / 直播存檔分享連結）路徑皆支援 |
 | X（Twitter）影片字幕翻譯 | ✅ | X 自動產生字幕（auto-generated）的影片，開聲音播放時自動翻譯（時間軸上自動靜音播放不翻）；只翻播放位置往後約三分鐘的字幕，隨播放逐段補上，暫停 / 靜音 / 滑走即停；失敗的段落稍後自動重試（最多三次）；AI 分句後以譯文字幕軌顯示，外觀同 X 原生字幕；X 的 CC 鈕兼當譯文字幕開關；雙語跟隨顯示模式；引擎 / 模型沿用 YouTube 字幕設定；沒有字幕軌的影片不支援 |
@@ -49,7 +49,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 | 自動術語擷取 | ✅ | 預翻前擷取全文專有名詞對照表；長度三級策略；術語快取 |
 | 固定術語表 | ✅ | 全域 + 網域兩層（網域可加路徑前綴限定範圍，路徑規則覆蓋整站；設定頁清單對含路徑的網域標「（路徑範圍）」）；設定頁編輯；優先覆蓋 LLM 自動術語 |
 | 翻譯快取 | ✅ | `chrome.storage.local`；SHA-1 key；v1.8.45 起一般版本變更不清快取，少數版本帶一次性清理（§9.3） |
-| 設定頁 | ✅ | 8 Tab：一般設定 / YouTube 字幕 / Gemini / 自訂模型 / 術語表 / 禁用詞清單 / 用量紀錄 / Debug；匯入匯出 |
+| 設定頁 | ✅ | 8 Tab：一般設定 / YouTube 字幕 / Gemini / 自訂模型 / 術語表 / 禁用詞清單 / 用量紀錄 / Debug；匯入匯出；跨裝置設定（§16.2） |
 | Popup 面板 | ✅ | 翻譯 / 還原；顯示模式與目標語言切換；編輯譯文；簡繁自動互轉、術語表一致化、自動翻譯與字幕翻譯開關；快取 / 費用統計；翻譯文件入口；詳見 §13 |
 | 編輯譯文 | ✅ | 翻譯完成後可直接在頁面上修改譯文；搜尋取代（個別 / 全部，取代時修正中英空格）；逐步復原；入口在工具列圖示選單（§13.1） |
 | Toast 提示 | ✅ | 進度條 + 計時器；可調透明度與位置；`toastAutoHide` 自動關閉選項 |
@@ -204,7 +204,7 @@ client 端不做預防性節流，配額由 API 端 429 回應把關：
 把目前（已就地翻譯）的整頁送進使用者自己的 Instapaper 帳號。選用功能，**預設關**。
 
 - **引擎**：Instapaper Full API（OAuth 1.0a + xAuth）——走 Full API 是為了把抽好的乾淨譯文正文直接送出，存進去的是譯文版文章（Simple API 只吃網址會讓 Instapaper 重抓未翻譯的原文）
-- **連結**：options 頁填 Instapaper email + 密碼一次換取 OAuth token；只存 token（`storage.local`，不跨裝置同步、不在匯出範圍），密碼用完即丟
+- **連結**：options 頁填 Instapaper email + 密碼一次換取 OAuth token；token 存 `storage.local`（不跨裝置同步、不在匯出範圍）；已連結的帳號 email 存 `storage.sync`（`instapaperUsername`，供設定頁顯示連結狀態）；密碼用完即丟
 - **正文擷取**：vendored Readability 抽正文，標題取譯文標題；細節見 SPEC-PRIVATE §32
 - **文章摘要**（`instapaperSummaryEnabled`，預設開）：送出時一併生成翻譯目標語言的文章摘要上傳（固定走 Gemini Flash Lite，與主翻譯引擎無關）；沒 Gemini key / 摘要失敗則靜默略過、書籤照常送
 - **兩條觸發路徑**：popup「送到 Instapaper」按鈕（啟用且已連結才顯示）；快速鍵 Alt+I
@@ -411,7 +411,7 @@ shinkansen/
 └── icons/
 ```
 
-（部分次要檔案從略；以 repo 現況為準。content script 除上列 `content-*.js` 外，manifest 另共載 `lib/` 的 `distribution-cs.js` / `i18n-content.js` / `shortcut-utils.js` / `format-currency.js` / `domain-utils.js` / `edit-link-repair.js` / `readability.js`，完整載入順序以 `manifest.json` 為準。）
+（部分次要檔案從略；以 repo 現況為準。content script 除上列 `content-*.js` 外，manifest 另共載 `lib/` 的 `distribution-cs.js` / `i18n-content.js` / `shortcut-utils.js` / `format-currency.js` / `domain-utils.js` / `edit-link-repair.js` / `edit-find-replace.js` / `readability.js`，完整載入順序以 `manifest.json` 為準。）
 
 ---
 
@@ -550,7 +550,7 @@ shinkansen/
 - manifest `commands` 預設快速鍵由 Chrome 原生管理不存設定；三組 preset 的**自訂**鍵位存 `customShortcuts`（in-page recorder，§10.1）
 - `maxTranslateUnits`：單頁翻譯段落數上限，超過截斷（0 = 不限制）
 - **Legacy key sweep**：已移除的設定欄位一次性從 sync 刪除，避免長期佔 quota
-- **不在 `DEFAULT_SETTINGS` 內、未寫入時走隱含預設的 key**：`toastPosition`（預設 `bottom-right`，§11.1）、`translateDoc.epubAutoFixSpacing`（預設開）/ `translateDoc.consistencyScan`（預設開）/ `translateDoc.epubParagraphSpacing`（預設關），後三者見 §17.10
+- **不在 `DEFAULT_SETTINGS` 內、未寫入時走隱含預設的 key**：`toastPosition`（預設 `bottom-right`，§11.1）、`translateDoc.epubAutoFixSpacing`（預設開）/ `translateDoc.consistencyScan`（預設開）/ `translateDoc.epubParagraphSpacing`（預設關），後三者見 §17.10；`instapaperUsername`（連結 Instapaper 時才寫入，§3.11）
 
 ### 8.2 `chrome.storage.local`（本地，10MB 上限）
 
@@ -562,7 +562,7 @@ shinkansen/
 - **跨裝置用量**：`usageSyncConfig`（伺服器網址、token、是否上傳網址標題）、`usageSyncDevice`（裝置 id 與名稱）、`usageSyncStatus`（上次上傳時間與錯誤）——不跨裝置同步、不在匯出範圍（§16.1）。`settingsSyncBackup`：上次套用伺服器設定前的備份（§16.2）
 - **機密**：`apiKey`（Gemini）、`customProviderApiKey`（自訂 Provider）、`customProviderHeaders`（自訂 Provider 的額外 request headers）、`instapaperToken` / `instapaperTokenSecret`（Instapaper OAuth）——不跨裝置同步、不在匯出範圍
 - **大項設定**：`fixedGlossary`（固定術語表）、`forbiddenTerms`（禁用詞清單）——sync 每個 key 上限 8,192 bytes，術語表百餘條即超限；改存 local 後不跨裝置同步，匯出 / 匯入 JSON 仍包含。舊版寫在 sync 的值於下次讀取設定時自動搬到 local 並從 sync 移除（`lib/storage.js` `LOCAL_SETTINGS_KEYS`）
-- **通知狀態**：`welcomeNotice`（升級歡迎橫幅）、`updateAvailable`（`lib/update-check.js` 寫入的新版資訊）
+- **通知狀態**：`welcomeNotice`（升級歡迎橫幅）、`updateAvailable`（`lib/update-check.js` 寫入的新版資訊）、`updateCheckLastAt`（上次檢查更新的時間）
 - **其他**：`exchangeRate`（匯率 cache）、`translateDocPresetSlot`（文件翻譯頁上次選的 preset）、`hostSettingsConsumedSeq`（Safari host app 設定交接序號）、`yt_debug_log` / `anomaly_log`（持久 log ring，§12）
 
 ### 8.3 同步策略
@@ -599,7 +599,7 @@ shinkansen/
 
 ### 9.4 統計
 
-`cache.stats()` 回傳 `{ count, bytes, glossaryCount, glossaryBytes }`。bytes 為 key + value 字元長度粗估。
+`cache.stats()` 回傳 `{ count, bytes, glossaryCount, glossaryBytes }`。bytes 在支援的瀏覽器取 storage 實際佔用量，其餘瀏覽器為 key + value 字元長度粗估。
 
 ---
 
@@ -616,7 +616,7 @@ shinkansen/
 
 行為：閒置按 → 啟動對應 preset 翻譯；翻譯中按 → 立即取消還原；已翻譯按任一 → 還原原文。
 
-目標分頁：上表五個 manifest 快速鍵作用在有鍵盤焦點的分頁。開著多個視窗時（含 Safari 全螢幕左右分割），以各視窗前景分頁的頁面焦點判定，恰好一個有焦點才改用它；焦點在網址列、判不出、或頁面沒有 Shinkansen 內容腳本（新分頁、瀏覽器內建頁）時，退回瀏覽器回報的目前視窗。實作見 SPEC-PRIVATE §10。
+目標分頁：上表四個 manifest 快速鍵作用在有鍵盤焦點的分頁。開著多個視窗時（含 Safari 全螢幕左右分割），以各視窗前景分頁的頁面焦點判定，恰好一個有焦點才改用它；焦點在網址列、判不出、或頁面沒有 Shinkansen 內容腳本（新分頁、瀏覽器內建頁）時，退回瀏覽器回報的目前視窗。實作見 SPEC-PRIVATE §10。
 
 ### 10.1 自訂快速鍵（in-page recorder）
 
@@ -642,7 +642,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 - 首次安裝（`onInstalled` reason=install）自動開啟設定頁；更新不開
 - 設定頁「Gemini API Key」欄位下方直達 [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys)（登入後即金鑰頁，附「Create API key → Create key → 複製貼上」三步提示），另附詳細教學連結
-- 貼上看起來完整的金鑰（`AIza` 開頭、30 字元以上）自動測試一次，不必另按「測試」；設定自動儲存
+- 貼上看起來完整的金鑰（`AIza` 開頭、後面接 30 個以上字元）自動測試一次，不必另按「測試」；設定自動儲存
 - Popup 未設 API Key 時狀態列可點，直接開設定頁
 
 **iOS／iPadOS（host app）**
@@ -665,7 +665,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 | 狀態 | 主訊息 | 進度條 | 自動消失 |
 |------|--------|--------|----------|
-| loading | `翻譯中… N / Total` + 計時器 | 藍色 | 否 |
+| loading | `翻譯中⋯ N / Total` + 計時器 | 藍色 | 否 |
 | success | `翻譯完成（N 段）` + token/費用/命中率 | 綠色 100% | 是（`toastAutoHide` 開啟時 5 秒；帶動作按鈕時不自動關） |
 | error | `翻譯失敗：<msg>` | 紅色 100% | 主要失敗訊息不自動關；次要錯誤 3-8 秒自動關 |
 | restore | `已還原原文` | 綠色 100% | 2 秒 |
@@ -700,6 +700,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 - Header：icon 圖檔 + 名稱「Shinkansen」+ 版本號（動態讀取，連結至更新紀錄頁）+ 更新提示 dot
 - 升級歡迎 banner 與更新提示 banner（minor/major 進版觸發）
+- iOS／iPadOS 版上架提示 banner（點擊前往 App Store，按 × 後不再顯示；iOS 版不顯示）
 - 主按鈕：「翻譯本頁」/「顯示原文」
 - 次要按鈕列：「編輯譯文」與「送到 Instapaper」（啟用時，§3.11）同排；只有一顆時撐滿整排
 - 顯示模式 segmented control（單語覆蓋 / 雙語對照，§4.1）
@@ -767,7 +768,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 使用者在用量分頁填入自己架設的伺服器網址、token 與裝置名稱後，這台裝置的用量會上傳到該伺服器，並可在同一頁查看所有裝置的合併結果。伺服器與公開 API 規格在 [Shinkansen-Usage](https://github.com/jimmysu0309/Shinkansen-Usage)，任何照規格實作的伺服器都能連。
 
 - **沒連結就沒有任何連線**，用量分頁與沒有此功能時相同
-- **上傳內容**：時間、引擎、模型、用途、網域、token 數、估算費用、段落數。「同時上傳完整網址與標題」預設關閉。API Key、原文、譯文不上傳
+- **上傳內容**：時間、引擎、模型、用途、網域、token 數、估算費用、段落數、字元數、快取命中數、耗時。「同時上傳完整網址與標題」預設關閉。API Key、原文、譯文不上傳
 - **時機**：有新紀錄後約 1 分鐘在背景上傳；失敗保留在本機，間隔 5 分鐘起逐次加長（最長 6 小時）重試；打開用量分頁或按「立即上傳」會馬上送。第一次連結時既有紀錄全部上傳
 - **裝置篩選**：全部裝置（預設）/ 個別裝置，彙總、折線圖、明細與 CSV 匯出（多一欄裝置）都跟著變。伺服器不支援查詢時不顯示篩選，只上傳
 - **連不上伺服器**：畫面只顯示這台裝置並明確提示；CSV 匯出直接報錯，不輸出缺漏的檔案
