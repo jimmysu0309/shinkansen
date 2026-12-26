@@ -99,6 +99,35 @@
   <h1>商店上架版本更新紀錄</h1>
   <p class="subtitle">給 Chrome Web Store、Firefox Add-ons、Mac App Store 與 App Store（iOS / iPadOS）使用者的更新摘要，只列出對使用者直接有感的功能變更與重要修正。完整的版本歷史（含每一個 patch 與技術細節）請見 GitHub <a href="https://github.com/jimmysu0309/shinkansen/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a></p>
 
+  <h2>v2.9.0 <span class="release-date">2026-12-26 上架</span></h2>
+  <p class="release-meta">相對於上一個商店版本 v2.8.0</p>
+
+  <p class="lead">網頁內嵌的閱讀器與框架現在能跟著整頁翻譯；新增跨裝置用量與跨裝置設定，資料存在你自己架設的伺服器；EPUB 譯本的目錄一併翻譯、譯文 PDF 保留跳頁連結；YouTube 字幕與圖片閃動等多項修正</p>
+
+  <ul>
+    <li><strong>內嵌閱讀器與框架（iframe）</strong>：內容由網頁程式產生的內嵌框架，例如部分網頁電子書閱讀器，以前完全翻不到，現在會跟著整頁一起翻譯，換章也會延續。來自其他網站的內嵌內容以前時好時壞，現在尺寸正常後會自動啟用。自訂快速鍵、懸浮按鈕與編輯譯文模式也涵蓋內嵌框架；內嵌的文字編輯器不翻譯，避免改掉正在寫的草稿。為此新增 <code>scripting</code> 權限，只用來執行擴充功能自己內附的程式</li>
+
+    <li><strong>跨裝置用量（選用，預設關閉）</strong>：在設定頁「用量紀錄」填入自己架設的伺服器網址、token 與裝置名稱後，這台裝置的用量會自動上傳，並可在同一頁看全部裝置或某一台的彙總、折線圖、明細與 CSV；連結後可直接打開伺服器網頁。上傳的是時間、網域、模型、token 數、字元數、估算費用等統計，完整網址與標題要另外打開選項才會送；API Key、原文與譯文不會上傳。伺服器見 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme" target="_blank" rel="noopener">Shinkansen-Usage</a>，可部署在 Cloudflare 免費方案</li>
+
+    <li><strong>跨裝置設定</strong>：連結同一個伺服器後，在一台按「存到伺服器」，在另一台按「套用伺服器的設定」，翻譯引擎與模型、Prompt、術語表、禁用詞與自動翻譯網站等一起帶過去。只有按下按鈕才會傳送，不會自動同步；不滿意可以按「復原上次套用」。API Key、快速鍵、觸控手勢、懸浮按鈕與 Instapaper 連結留在各裝置</li>
+
+    <li><strong>文件翻譯</strong>：EPUB 譯本的目錄一併翻譯，譯法與內文標題一致；譯文 PDF 保留文件內的跳頁連結（目錄、註腳）；字數少的中日韓文 PDF 不再被誤判成掃描檔；段落很多的文件進入編輯譯文頁更快；超過 90 天沒有開啟的書籍工作階段自動清除</li>
+
+    <li><strong>YouTube 字幕</strong>：譯文下方不再殘留原文；新版播放器關掉 CC 即暫停翻譯；翻譯失敗或遲遲沒有回應時先顯示 YouTube 原本的字幕，譯文到了再換回；沒有任何字幕的影片不再一直嘗試打開字幕按鈕；影片原音已是目標語言時不再自動打開字幕；影片下方的「儲存」「⋯」選單不再被字幕翻譯關掉；金鑰有問題時不再白送請求</li>
+
+    <li><strong>圖片不再閃動或跑位</strong>：圖片比翻譯晚載入完時，部分網站的圖片會不斷重新載入、畫面跟著跳動，現在不會；圖片夾在文字中間的段落，翻譯或簡繁轉換後圖片留在原本的位置</li>
+
+    <li><strong>網頁翻譯修正</strong>：目標語言是日文或韓文時，晚載入的內容不再漏翻；段落內的下拉選單與勾選框不再被譯文清空；點下載連結、在譯文上按右鍵不再取消翻譯或把譯文還原；取消翻譯後不再自動延續；巢狀清單的內層項目不再漏翻</li>
+
+    <li><strong>目標語言與設定</strong>：從沒選過「翻譯成」時，網頁端不再一律當成繁體中文處理；很長的翻譯 Prompt 會自動分段儲存，照樣跨裝置同步；關閉設定頁時最後一次修改會確實存下；匯入設定檔失敗時會還原，不留下半套設定</li>
+
+    <li><strong>翻譯引擎</strong>：Gemini 第一批遲遲沒有回應時，8 秒就中斷並重送（原本約 20 秒）；自訂模型逾時後不再重複送出多次請求；Google 翻譯部分失敗時原文不再被存進翻譯記憶，升級後會自動清一次 Google 翻譯的翻譯記憶，不需手動清快取</li>
+
+    <li><strong>Firefox</strong>：自訂模型的 Base URL 可以填區域網路內另一台電腦的 <code>http://</code> 位址，不再出現「網路錯誤」</li>
+
+    <li><strong>工具列圖示選單變短</strong>：「編輯譯文」與「送到 Instapaper」改為同排，在 YouTube 頁不再因為項目太多而需要捲動</li>
+  </ul>
+
   <h2>v2.8.0 <span class="release-date">2026-12-14 上架</span></h2>
   <p class="release-meta">相對於上一個商店版本 v2.7.7</p>
 

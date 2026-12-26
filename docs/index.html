@@ -398,7 +398,7 @@
         </a>
         <a href="https://github.com/jimmysu0309/shinkansen/releases" class="btn-download secondary">
           <span data-i18n="btn.github.text">GitHub 下載 beta 版手動安裝</span>
-          <span class="btn-version">v2.8.12 · beta</span>
+          <span class="btn-version">v2.9.0 · beta</span>
         </a>
       </div>
       <p class="hero-sub" data-i18n="hero.sub">開放原始碼 · <a href="https://github.com/jimmysu0309/shinkansen#readme">使用說明</a> · <a href="release-notes.html">更新紀錄</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a></p>
@@ -410,12 +410,12 @@
     <div class="container">
       <h2 data-i18n="recent.heading">近期重大更新</h2>
       <ul class="recent-updates">
-        <li data-i18n="recent.usageSync"><strong>跨裝置用量</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用</li>
+        <li data-i18n="recent.iframe"><strong>內嵌閱讀器與框架也能翻</strong>，網頁電子書閱讀器這類由網頁程式產生的內嵌框架、嵌入的其他網站內容會跟著整頁一起翻譯，換章也會延續；快速鍵、懸浮按鈕與編輯譯文同樣涵蓋</li>
+        <li data-i18n="recent.usageSync"><strong>跨裝置用量與設定</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看，也能把設定從一台帶到另一台；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用</li>
+        <li data-i18n="recent.docs"><strong>文件翻譯更完整</strong>，EPUB 譯本的目錄一併翻譯、譯文 PDF 保留目錄與註腳的跳頁連結，字數少的中日韓文 PDF 不再被誤判成掃描檔</li>
         <li data-i18n="recent.findReplace"><strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格</li>
         <li data-i18n="recent.anthropic"><strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可</li>
         <li data-i18n="recent.zhTaiwan"><strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）</li>
-        <li data-i18n="recent.cheaper"><strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費</li>
-        <li data-i18n="recent.xSubtitle"><strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕</li>
       </ul>
     </div>
   </section>
@@ -468,7 +468,7 @@
         </div>
         <div class="feature">
           <h3 data-i18n="feature.layout.title">保留網頁排版</h3>
-          <p data-i18n="feature.layout.body">原地替換文字，字型、字級、顏色、連結全部保留，看起來就像原生頁面</p>
+          <p data-i18n="feature.layout.body">原地替換文字，字型、字級、顏色、連結全部保留，看起來就像原生頁面；頁面內嵌的閱讀器與框架也會一起翻譯</p>
         </div>
         <div class="feature">
           <h3 data-i18n="feature.hover.title">懸停翻譯</h3>
@@ -631,12 +631,12 @@
           'hero.sub': '開放原始碼 · <a href="https://github.com/jimmysu0309/shinkansen#readme">使用說明</a> · <a href="release-notes.html">更新紀錄</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': '近期重大更新',
-          'recent.usageSync': '<strong>跨裝置用量</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用',
+          'recent.iframe': '<strong>內嵌閱讀器與框架也能翻</strong>，網頁電子書閱讀器這類由網頁程式產生的內嵌框架、嵌入的其他網站內容會跟著整頁一起翻譯，換章也會延續；快速鍵、懸浮按鈕與編輯譯文同樣涵蓋',
+          'recent.usageSync': '<strong>跨裝置用量與設定</strong>，把電腦、手機與各瀏覽器的翻譯花費合在一起看，也能把設定從一台帶到另一台；資料存在你自己架設的 <a href="https://github.com/jimmysu0309/Shinkansen-Usage#readme">Shinkansen-Usage</a> 伺服器，Cloudflare 免費方案就能用',
+          'recent.docs': '<strong>文件翻譯更完整</strong>，EPUB 譯本的目錄一併翻譯、譯文 PDF 保留目錄與註腳的跳頁連結，字數少的中日韓文 PDF 不再被誤判成掃描檔',
           'recent.findReplace': '<strong>編輯譯文可搜尋取代</strong>，網頁的編輯譯文模式、文件翻譯編輯頁與 EPUB 預覽都能逐一或全部取代、可復原；英文換成中文時自動移除單字前後多餘的空格',
           'recent.anthropic': '<strong>自訂模型可直連 Anthropic</strong>，Base URL 填 <code>https://api.anthropic.com/v1</code>、模型 ID 填 Claude 的模型名稱即可',
           'recent.zhTaiwan': '<strong>簡轉繁更貼近台灣寫法</strong>，採台灣慣用的「台」、中文句內改用全形括號與「」引號，並修正約 1K 組詞語交界誤轉（更复杂 → 更複雜，不再變成更復雜）',
-          'recent.cheaper': '<strong>重翻更省錢</strong>，還原後再翻、網頁晚載入的內容、作者列人名清單不再重複計費；慢模型單批等待放寬到 45 秒，不再中斷後白付費',
-          'recent.xSubtitle': '<strong>X（Twitter）影片字幕翻譯</strong>，帶自動產生字幕的影片開聲音播放時自動翻成目標語言，樣式與位置同 X 原生字幕',
 
           'privacy.heading': '為什麼做 Shinkansen？',
           'privacy.intro1': '既有的沈浸式網頁翻譯工具會把你瀏覽的每一頁內容傳到第三方伺服器——無論你讀了什麼文章、看了什麼信件，全部都可能被看光',
@@ -655,7 +655,7 @@
           'feature.fast.title': '極速秒翻',
           'feature.fast.body': '按下翻譯 1 秒看到頁面開始出現譯文，不用等整批 API 回完再一次塞回頁面（限 Gemini）',
           'feature.layout.title': '保留網頁排版',
-          'feature.layout.body': '原地替換文字，字型、字級、顏色、連結全部保留，看起來就像原生頁面',
+          'feature.layout.body': '原地替換文字，字型、字級、顏色、連結全部保留，看起來就像原生頁面；頁面內嵌的閱讀器與框架也會一起翻譯',
           'feature.hover.title': '懸停翻譯',
           'feature.hover.body': '按住修飾鍵（Shift / Option（Alt）/ Control 任選）、游標停在段落上就只翻那一段，譯文原地顯示；想先自己讀、只看部分內容時不用翻整頁。預設關閉，設定頁一鍵開啟',
           'feature.dual.title': '雙語對照',
@@ -734,12 +734,12 @@
           'hero.sub': 'Open source · <a href="https://github.com/jimmysu0309/shinkansen#readme">Documentation</a> · <a href="release-notes.en.html">Release notes</a> · <a href="https://github.com/jimmysu0309/shinkansen">GitHub</a>',
 
           'recent.heading': 'Recent major updates',
-          'recent.usageSync': '<strong>Usage across devices</strong> — see what you spend on translation on your computers, phone and browsers in one place. The data is kept on a <a href="https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md">Shinkansen-Usage</a> server you host yourself; Cloudflare\'s free plan is enough.',
+          'recent.iframe': '<strong>Embedded readers and frames are translated too</strong> — frames generated by a page\'s own scripts, such as web e-book readers, and content embedded from other sites now translate with the rest of the page and keep going when you change chapters; shortcuts, the floating button and translation editing cover them as well.',
+          'recent.usageSync': '<strong>Usage and settings across devices</strong> — see what you spend on translation on your computers, phone and browsers in one place, and carry your settings from one device to another. The data is kept on a <a href="https://github.com/jimmysu0309/Shinkansen-Usage/blob/main/README.en.md">Shinkansen-Usage</a> server you host yourself; Cloudflare\'s free plan is enough.',
+          'recent.docs': '<strong>More complete document translation</strong> — the table of contents of an EPUB is translated too, translated PDFs keep their internal links (contents, footnotes), and short Chinese, Japanese and Korean PDFs are no longer mistaken for scans.',
           'recent.findReplace': '<strong>Find &amp; replace in the translation editor</strong> — in on-page translation editing, the document translation editor and EPUB preview, replace one match at a time or all at once, with undo; swapping an English word for a Chinese one also removes the leftover spaces around it.',
           'recent.anthropic': '<strong>Custom models connect directly to Anthropic</strong> — set the Base URL to <code>https://api.anthropic.com/v1</code> and use a Claude model name as the model ID.',
           'recent.zhTaiwan': '<strong>Simplified → Traditional conversion closer to Taiwan usage</strong> — keeps 台 in its common Taiwan form, switches to full-width parentheses and 「」 quotes inside Chinese sentences, and fixes about 1K word-boundary mis-conversions (更复杂 → 更複雜, no longer 更復雜).',
-          'recent.cheaper': '<strong>Cheaper re-translation</strong> — translating again after restoring, content a page loads later, and author-name lists are no longer billed twice; slow models now get up to 45 seconds per batch instead of being cut off and billed for nothing.',
-          'recent.xSubtitle': '<strong>X (Twitter) video subtitles</strong> — videos with auto-generated captions are translated into your target language when played with sound, styled and positioned like X\'s native captions.',
 
           'privacy.heading': 'Why Shinkansen?',
           'privacy.intro1': 'Existing immersive web-translation tools forward every page you read to a third-party server — every article, every email, all of it potentially visible to someone else.',
@@ -758,7 +758,7 @@
           'feature.fast.title': 'Instant translation',
           'feature.fast.body': 'See the page start showing the translation within 1 second of pressing translate. No need to wait for the entire batch to return (Gemini only).',
           'feature.layout.title': 'Preserves page layout',
-          'feature.layout.body': 'In-place text replacement keeps fonts, sizes, colors, and links intact — it looks like a native page in your language.',
+          'feature.layout.body': 'In-place text replacement keeps fonts, sizes, colors, and links intact — it looks like a native page in your language. Readers and frames embedded in the page are translated too.',
           'feature.hover.title': 'Hover translation',
           'feature.hover.body': 'Hold a modifier key (Shift, Option / Alt or Control) and rest the cursor on a paragraph to translate just that one, in place — read ahead or sample a page without translating all of it. Off by default; enable it in Settings.',
           'feature.dual.title': 'Bilingual side-by-side',
