@@ -31,6 +31,13 @@ export const MODEL_PRICING = {
   // （code review 2026-11-15 B-3，官方定價頁 2026-11-15 再確認兩組數字）。
   // context cache 為 input 的 10%（促銷期 $0.075、之後 $0.15）→ 折扣走 DEFAULT。
   'gemini-3.8-flash':              { inputPerMTok: 1.50, outputPerMTok: 7.50, cachedDiscount: DEFAULT_GEMINI_CACHED_DISCOUNT },
+  // 2026-12-28：gemini-helium（2026-12-18 上線，Gemini 4 世代的大量工作主力）。官方定價頁
+  // $1.50 / $7.50，快取命中 $0.075 = input 的 5% → cachedDiscount 0.95。只有自動快取。
+  // 官方公告 2027-01-12 起 Gemini 4 系列快取「寫入」收 input 的 1.25 倍；API 回應沒有
+  // 區分寫入量的欄位，這裡不計入，屆時費用估算在快取寫入的請求上會略偏低。
+  // 模型 ID 沒有版本號：modelDropsSamplingParams 不命中（照送 temperature）、
+  // pickThinkingConfig 走 minimal——2026-12-28 直打 API 實測兩者都被接受、thoughts 為 0。
+  'gemini-helium':                 { inputPerMTok: 1.50, outputPerMTok: 7.50, cachedDiscount: 0.95 },
 };
 
 // 有期限的促銷價：endsAtMs 之前用這裡的單價，之後回 MODEL_PRICING 的正式價。
@@ -81,7 +88,7 @@ export function isExpiredPromoPricing(model, pricing, now = Date.now()) {
 
 // v1.6.14:內建表校準日期。UI 顯示「(YYYY-MM 校準)」提示使用者可能過時。
 // release 時若 Google 公布新價,把這裡更新 + 同步 MODEL_PRICING 數字。
-export const LAST_CALIBRATED_DATE = '2026-11';
+export const LAST_CALIBRATED_DATE = '2026-12';
 
 /**
  * 查模型計價,各欄位獨立 fallback(v1.9.2 起):

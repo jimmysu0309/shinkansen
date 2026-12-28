@@ -180,6 +180,7 @@
               <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（$0.30 / $2.50）</option>
               <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
               <option value="gemini-3.8-flash">gemini-3.8-flash（$0.75 / $3.75）</option>
+              <option value="gemini-helium">gemini-helium（$1.50 / $7.50）</option>
             </select>
           </label>
         </div>
@@ -211,6 +212,7 @@
               <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（$0.30 / $2.50）</option>
               <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
               <option value="gemini-3.8-flash">gemini-3.8-flash（$0.75 / $3.75）</option>
+              <option value="gemini-helium">gemini-helium（$1.50 / $7.50）</option>
             </select>
           </label>
         </div>
@@ -242,6 +244,7 @@
               <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（$0.30 / $2.50）</option>
               <option value="gemini-3-flash-preview">gemini-3-flash-preview（$0.50 / $3.00）</option>
               <option value="gemini-3.8-flash">gemini-3.8-flash（$0.75 / $3.75）</option>
+              <option value="gemini-helium">gemini-helium（$1.50 / $7.50）</option>
             </select>
           </label>
         </div>
@@ -550,6 +553,16 @@
           <input type="number" id="override-flash38-input" step="0.01" min="0" placeholder="0.75" data-i18n-attr-aria-label="options.gemini.pricing.override.flash38InputAria" aria-label="Flash 3.8 input 覆蓋">
           <input type="number" id="override-flash38-output" step="0.01" min="0" placeholder="3.75" data-i18n-attr-aria-label="options.gemini.pricing.override.flash38OutputAria" aria-label="Flash 3.8 output 覆蓋">
           <input type="number" id="override-flash38-discount" step="1" min="0" max="100" placeholder="90" data-i18n-attr-aria-label="options.gemini.pricing.override.flash38DiscountAria" aria-label="Flash 3.8 cache hit discount %" class="cached-discount-input">
+        </div>
+        <div class="model-pricing-row" data-model="gemini-helium">
+          <div class="model-pricing-label">
+            <strong>Helium</strong>
+            <small class="muted model-id">gemini-helium</small>
+            <small class="muted" data-i18n="options.gemini.pricing.helium.builtin">內建 $1.50 / $7.50</small>
+          </div>
+          <input type="number" id="override-helium-input" step="0.01" min="0" placeholder="1.50" data-i18n-attr-aria-label="options.gemini.pricing.override.heliumInputAria" aria-label="Helium input 覆蓋">
+          <input type="number" id="override-helium-output" step="0.01" min="0" placeholder="7.50" data-i18n-attr-aria-label="options.gemini.pricing.override.heliumOutputAria" aria-label="Helium output 覆蓋">
+          <input type="number" id="override-helium-discount" step="1" min="0" max="100" placeholder="95" data-i18n-attr-aria-label="options.gemini.pricing.override.heliumDiscountAria" aria-label="Helium cache hit discount %" class="cached-discount-input">
         </div>
       </div>
       <p class="muted" style="font-size: 12px; margin-top: 6px;" data-i18n-html="options.gemini.pricing.cachedDiscountHint.html">

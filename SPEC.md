@@ -506,7 +506,7 @@ shinkansen/
   "translationMarkStyle": "tint",
   "dualAccentColor": "auto",
   "translatePresets": [
-    { "slot": 1, "engine": "gemini", "model": "gemini-3.8-flash", "label": "Flash" },
+    { "slot": 1, "engine": "gemini", "model": "gemini-helium", "label": "Helium" },
     { "slot": 2, "engine": "gemini", "model": "gemini-3.1-flash-lite", "label": "Flash Lite" },
     { "slot": 3, "engine": "google", "model": null, "label": "Google MT" }
   ],
@@ -610,7 +610,7 @@ shinkansen/
 | 快速鍵 | command id | slot | 預設 engine / model |
 |---|---|---|---|
 | Alt+S（Opt+S） | `translate-preset-0` | 2 | Gemini Flash Lite（主要預設） |
-| Alt+A（Opt+A） | `translate-preset-1` | 1 | Gemini 3.8 Flash（次要預設，多指長按亦走此組） |
+| Alt+A（Opt+A） | `translate-preset-1` | 1 | Gemini Helium（次要預設，多指長按亦走此組） |
 | Alt+D（Opt+D） | `translate-preset-3` | 3 | Google MT |
 | Alt+I（Opt+I） | `send-to-instapaper` | — | 送到 Instapaper（§3.11） |
 

@@ -98,7 +98,7 @@ Install from the [App Store listing](https://apps.apple.com/tw/app/shinkansen-we
 - **Manual translation**: click the toolbar icon → "Translate page"
 - **Translation shortcuts** (three presets):
     - `Option+S` / `Alt+S` — defaults to Gemini Flash Lite (cheapest, recommended for daily use)
-    - `Option+A` (macOS) / `Alt+A` — defaults to Gemini 3.8 Flash (best quality)
+    - `Option+A` (macOS) / `Alt+A` — defaults to Gemini Helium (best quality)
     - `Option+D` / `Alt+D` — defaults to Google Translate (free, no API key)
     - All three keybindings, engines, models, and labels are customizable in the "Translation shortcuts" section of settings
     - Press any shortcut while translated → restore original
@@ -117,7 +117,7 @@ Shinkansen offers three customizable translation presets, each bound to a shortc
 | Shortcut | Default engine | Default model | Best for |
 |----------|----------------|---------------|----------|
 | `Alt+S` / `Option+S` | Gemini | Flash Lite | Daily reading, max savings |
-| `Alt+A` / `Option+A` | Gemini | 3.8 Flash | Important articles, quality first |
+| `Alt+A` / `Option+A` | Gemini | Helium | Important articles, quality first |
 | `Alt+D` / `Option+D` | Google Translate | — | No API key needed, fast, free |
 
 **All customizable in the "Translation shortcuts" section of settings**: each preset's engine (Gemini / Google Translate / Custom model), Gemini model (Flash Lite / Flash family), and display label can be changed. The keybindings themselves can also be customized right there — click a preset's key field and press the combination you want (on Chrome use `⌥ Option` or `⌃ Control`; on Safari — Mac / iPad / iPhone — use `⌃ Control`, since iOS Safari doesn't pass `⌥` / `⌘` to web pages; the settings page shows the available keys per browser automatically; press `ESC` to cancel). Works with iPad external keyboards too. You can also adjust the built-in default keys at `chrome://extensions/shortcuts` (Chrome) or `about:addons` (Firefox).

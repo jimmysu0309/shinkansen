@@ -84,6 +84,7 @@ const MODEL_OVERRIDE_FIELDS = [
   { model: 'gemini-3.5-flash-lite', input: 'override-lite35-input', output: 'override-lite35-output', discount: 'override-lite35-discount' },
   { model: 'gemini-3-flash-preview', input: 'override-flash-input', output: 'override-flash-output',  discount: 'override-flash-discount' },
   { model: 'gemini-3.8-flash',      input: 'override-flash38-input', output: 'override-flash38-output', discount: 'override-flash38-discount' },
+  { model: 'gemini-helium',         input: 'override-helium-input',  output: 'override-helium-output',  discount: 'override-helium-discount' },
 ];
 
 // 翻譯目標語言已從 options 搬到 popup(v1.9.16),options 不再有 #targetLanguage
