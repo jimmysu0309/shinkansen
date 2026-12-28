@@ -1557,7 +1557,8 @@
               const leaves = el.querySelectorAll('span:not(:has(*))');
               for (const leaf of leaves) {
                 if (seen.has(leaf)) continue;
-                if (leaf.hasAttribute('data-shinkansen-translated')) continue;
+                // 自己或祖先已翻譯都不收（與 walker 語意對齊，說明見下方 wrapper 迴圈）
+                if (isTranslatedOrInsideTranslated(leaf)) continue;
                 const text = (leaf.textContent || '').trim();
                 if (text.length < 2) continue;
                 if (!SK.isVisible(leaf)) continue;
@@ -1588,6 +1589,14 @@
                   _anc = _anc.parentElement;
                 }
                 if (_ancExtracted) continue;
+                // 已翻譯單元內的子孫不是新段落：本容器（例：橫排清單 UL）自己不帶標記、
+                // walker 會進來，但 querySelectorAll 會撈到「已整顆翻譯的子項（LI）」內部的
+                // SPAN——walker 對那顆子項是整棵 REJECT，這裡繞過了。子項注入譯文後內部結構
+                // 被攤平，wrapper SPAN 從「文字全在巢狀 SPAN 內」變成「直接含裸 text node」，
+                // 首輪不觸發的條件在 rescan 變成觸發；譯文若以符號 + 括號保留的原文為主，
+                // 語言判定也攔不住 → 已注入的中文被當新 fragment 再送一次 API，且每輪 rescan
+                // 重複（譯文逐輪劣化）。一律查「自己或範圍內祖先帶標記」。
+                if (isTranslatedOrInsideTranslated(s)) continue;
                 if (s.children.length === 0) continue;           // leaf 已由上方掃描處理
                 if (directTextLength(s) < 2) continue;           // 純 wrapper(X tweetText 場景)不觸發
                 if (!SK.isVisible(s)) continue;
@@ -1673,7 +1682,7 @@
               for (const child of Array.from(container.children)) {
                 if (child.tagName !== 'A') continue;
                 if (seen.has(child)) continue;
-                if (child.hasAttribute('data-shinkansen-translated')) continue;
+                if (isTranslatedOrInsideTranslated(child)) continue;
                 if (!SK.isVisible(child)) continue;
                 if (!isCandidateText(child)) continue;
                 results.push({ kind: 'element', el: child });
