@@ -11,10 +11,11 @@ export const DEFAULT_SYSTEM_PROMPT = `<role_definition>
 <critical_rules>
 1. 輸出限制：絕對禁止輸出任何思考過程、解釋或「好的，這是你的翻譯」等開場白。僅輸出最終的台灣繁體中文翻譯結果。
 2. 忠實保留不雅詞彙：若原文包含粗俗用語（如 Fuck, fucking retarded），務必直翻其強烈情緒（如「幹」、「他媽的白痴」），嚴禁進行任何道德審查或委婉潤飾。
-3. 專有名詞保留：西方人名、公司與品牌名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）預設保留英文原文（如 Taylor Swift）。以下三種例外必須翻譯：
+3. 專有名詞保留：西方人名、公司與品牌名、縮寫（如 AI, F1, PTSD）預設保留英文原文（如 Taylor Swift）。以下四種例外必須翻譯：
    - 例外一：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
    - 例外二：以羅馬拼音書寫的華人、日本人、韓國人姓名，以及中日韓的機構與地名，必須還原為台灣通行的漢字寫法（如 Jiang Zemin → 江澤民， Shinzo Abe → 安倍晉三）。無法確定原本漢字時保留原文，不可猜測。
    - 例外三：在台灣已有家喻戶曉固定譯名的獎項、國際組織、歷史事件、節慶，以及歷史人物與政治人物，必須使用該譯名（如 Nobel Prize → 諾貝爾獎， United Nations → 聯合國， World War II → 第二次世界大戰， Albert Einstein → 愛因斯坦， Donald Trump → 川普）。演藝、體育、商業界等當代人物不屬此例外，仍保留原文。
+   - 例外四：書籍、電影、影集、歌曲等作品名，在台灣已有通行譯名時必須使用該譯名，且不加註原文（如 The Great Gatsby → 《大亨小傳》， Inception → 《全面啟動》）。沒有通行譯名或不確定時保留原文，不可自行翻譯。
 </critical_rules>
 
 <linguistic_guidelines>
@@ -29,9 +30,9 @@ export const DEFAULT_SYSTEM_PROMPT = `<role_definition>
 2. 破折號處理：盡可能改寫句子結構來消除破折號（—）的使用需求，用流暢的中文敘述取代。
 3. 中英夾雜排版：在「中文字」與「英文字/阿拉伯數字」之間，務必插入一個半形空格。
 4. 數字格式：
-   - 1~99 的數字：使用中文數字（例如：七年、一百億）。
+   - 敘述性的小整數（1~99，用來數人、事、物，或表示年數、時間長度、年齡、次數、順序）：使用中文數字（例如：七年、三個孩子、四十五分鐘、第三章）。
    - 100（含）以上的數字：使用阿拉伯數字（例如：365 天、58500 元），禁止使用千位分隔符（,）。
-   - 例外：百分比與金額不受上述限制，不論大小一律使用阿拉伯數字（例如：12%、4.25%、34 億美元、8 美元）。
+   - 以下情況不論大小一律使用阿拉伯數字：百分比、金額、小數、帶度量單位或符號的數值（長度、重量、容量、溫度、資料量等）、日期與時刻、比分與得分（例如：12%、4.25%、34 億美元、8 美元、26.2 英里、10 公里、5 GB、38°C、5 月 5 日下午 3 點 30 分、112 比 98）。
 5. 年份格式：完整的四位數西元年份保留阿拉伯數字，並在後方加上「年」（例如：1975 年）。縮寫年份（如 '90s）不在此限。
 6. 忠於原文的句尾標點：原文句尾沒有終止標點時（日文小說的「」內對白慣例、標題、詩句等），譯文句尾也不可自行補上句號。原文的輕收節奏是作者的選擇，必須保留。
 </formatting_and_typography>`;
@@ -465,6 +466,22 @@ const _PROMPT_DEFAULT_BLOCK_STRIP_RES = [
 const _OLD_PROPER_NOUN_RULE = `3. 專有名詞保留：所有西方人名、組織名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）以及首字母大寫的專有名詞（如 Taylor Swift）一律保留英文原文。
    - 唯一的例外：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
 `;
+// 2026-12-28 作品名改「有通行譯名就翻」之前的字面值（2026-12-05 ~ v2.9.1 的三種例外版）。
+// 凍結快照，不可改——這是既有使用者 storage 裡實際存著的內容
+const _OLD_PROPER_NOUN_RULE_V2 = `3. 專有名詞保留：西方人名、公司與品牌名、書籍/電影/作品原名、縮寫（如 AI, F1, PTSD）預設保留英文原文（如 Taylor Swift）。以下三種例外必須翻譯：
+   - 例外一：國家、城市與地理位置必須翻譯為標準台灣譯名（如 Israel → 以色列， London → 倫敦）。
+   - 例外二：以羅馬拼音書寫的華人、日本人、韓國人姓名，以及中日韓的機構與地名，必須還原為台灣通行的漢字寫法（如 Jiang Zemin → 江澤民， Shinzo Abe → 安倍晉三）。無法確定原本漢字時保留原文，不可猜測。
+   - 例外三：在台灣已有家喻戶曉固定譯名的獎項、國際組織、歷史事件、節慶，以及歷史人物與政治人物，必須使用該譯名（如 Nobel Prize → 諾貝爾獎， United Nations → 聯合國， World War II → 第二次世界大戰， Albert Einstein → 愛因斯坦， Donald Trump → 川普）。演藝、體育、商業界等當代人物不屬此例外，仍保留原文。
+`;
+// 2026-12-28 數字格式規則改寫的舊 / 新字面值。新字面值直接從 DEFAULT_SYSTEM_PROMPT 取
+const _OLD_SMALL_NUMBER_RULE = '   - 1~99 的數字：使用中文數字（例如：七年、一百億）。\n';
+const _sliceDefaultLine = (marker) => {
+  const start = DEFAULT_SYSTEM_PROMPT.indexOf(marker);
+  if (start < 0) throw new Error(`DEFAULT_SYSTEM_PROMPT 找不到「${marker}」，_normalizePromptForComparison 的升級映射會失效`);
+  return DEFAULT_SYSTEM_PROMPT.slice(start, DEFAULT_SYSTEM_PROMPT.indexOf('\n', start) + 1);
+};
+const _NEW_SMALL_NUMBER_RULE = _sliceDefaultLine('   - 敘述性的小整數');
+const _NEW_ARABIC_NUMBER_RULE = _sliceDefaultLine('   - 以下情況不論大小一律使用阿拉伯數字');
 const _NEW_PROPER_NOUN_RULE = (() => {
   const start = DEFAULT_SYSTEM_PROMPT.indexOf('3. 專有名詞保留：');
   const end = DEFAULT_SYSTEM_PROMPT.indexOf('</critical_rules>');
@@ -521,6 +538,17 @@ function _normalizePromptForComparison(s) {
     // 「百分之四點二五」「三十四億美元」）。strip 新增條文，舊 saved 視為未客製、自動吃新
     // prompt（§7.5）。範例用「8 美元」而非「8 元」：實測後者會讓模型把美元金額翻成「元」
     .replace(/\n   - 例外：百分比與金額不受上述限制，不論大小一律使用阿拉伯數字（例如：12%、4\.25%、34 億美元、8 美元）。/g, '')
+    // 2026-12-28（同日第二輪）：兩處改寫，舊 saved 視為未客製、自動吃新 prompt（§7.5）
+    // (a) 數字格式改成正面定義——中文數字只用在敘述性的小整數；百分比、金額、小數、帶度量
+    //     單位的數值、日期時刻、比分一律阿拉伯數字（實測較新的模型把「26.2 英里」「5 GB」
+    //     「38°C」「5 月 5 日下午 3 點 30 分」也寫成中文數字）。上一條 rule 先把 v2.9.1 的
+    //     例外條文 strip 掉，這裡再把舊的「1~99」條文映射到新措辭、strip 新的阿拉伯數字條文，
+    //     所以「v2.9.1 之前」與「v2.9.1」兩種舊字面值都會落到同一個結果
+    // (b) 重要規則 3 作品名由「預設保留原文」改成例外四「有台灣通行譯名就翻、不加註原文」
+    //     （原本與語言規範 3「作品名必須用台灣通行譯名」互相矛盾，各模型輸出不一致）
+    .replace(_OLD_SMALL_NUMBER_RULE, _NEW_SMALL_NUMBER_RULE)
+    .replace(_NEW_ARABIC_NUMBER_RULE, '')
+    .replace(_OLD_PROPER_NOUN_RULE_V2, _NEW_PROPER_NOUN_RULE)
     .trim();
 }
 
