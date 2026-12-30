@@ -264,9 +264,7 @@ target 為中文變體時，偵測為**相反變體**的段落不送 LLM，改�
 
 **Google Drive 關閉字幕翻譯**：字幕翻譯啟動時會關掉播放器原生字幕、改顯示譯文；從工具列圖示選單或設定關閉字幕翻譯時，譯文收起並請播放器把原生字幕重新載入（字幕翻譯還沒啟動過則不動播放器）。
 
-**YouTube 原生全螢幕與子母畫面**（Safari）：iPhone／iPad 的原生全螢幕與 Safari（iOS／iPadOS／macOS）的子母畫面只顯示影片本身，疊在網頁上的譯文帶不進去；這兩種情況下譯文改由影片的字幕軌顯示（雙語時原文在上、譯文在下），外觀跟隨系統字幕設定。此時 YouTube 自己的字幕軌會被收起避免兩組字幕重疊，回到網頁內播放或關閉字幕翻譯後交還 YouTube。Chrome／Firefox 的子母畫面不顯示譯文。
-
-**YouTube 字幕大小**（`ytSubtitle.captionScale`，%，預設 100 = 跟隨原生）：全平台統一旋鈕，涵蓋 overlay、視窗內原生字幕、原生字幕軌（iPhone／iPad 原生全螢幕與 Safari 子母畫面）三條渲染路徑。設定位於 popup，僅 YouTube 影片頁顯示，即時生效。
+**YouTube 字幕大小**（`ytSubtitle.captionScale`，%，預設 100 = 跟隨原生）：全平台統一旋鈕，涵蓋 overlay、視窗內原生字幕、iPhone／iPad 原生全螢幕三條渲染路徑。設定位於 popup，僅 YouTube 影片頁顯示，即時生效。
 
 **YouTube 字幕顏色**：overlay 文字與背景顏色跟隨使用者在 YouTube 播放器「字幕樣式」設定的字型／背景顏色（含透明度），不硬編。
 
