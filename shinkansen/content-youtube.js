@@ -2732,15 +2732,18 @@
   //       overlay 顯示),偵測到 webkitbeginfullscreen 才切 'showing' 讓原生播放器
   //       渲染,webkitendfullscreen 再切回 'hidden'。
   //
+  // 子母畫面(iOS / iPadOS / macOS Safari)同理:PiP 視窗只有 <video>,overlay 留在
+  //       網頁上 → presentation mode 為 picture-in-picture 時同樣切 'showing'。
+  //
   // 取捨:全螢幕字幕外觀由 iOS 系統字幕設定(設定→輔助使用→字幕)控制,無法照搬
   //       overlay 那塊「中英共用黑底」。但「看得到」遠勝「消失」,屬 iPhone 平台硬限制。
   //
   // 訊號層次(本模組驗到哪、沒驗到哪 — 見 CLAUDE.md 工作流原則 §3):
   //   - 自動測得到:_buildIosFsTrackCues 的 cue 組裝(雙語 src\ntgt / 純譯文 / ms→s
   //     換算 / endMs clamp 到下一句)→ 有 regression spec。
-  //   - 自動測不到:_isIOSSafari gate、webkitbegin/endfullscreen 真實切換、原生播放器
-  //     渲染 → 只能 iPhone 實機驗(harness 是桌面 Chromium,_isIOSSafari()=false)。
-  //     進 PENDING_REGRESSION。
+  //   - 自動測不到:_usesNativeCueTrack gate、webkitbegin/endfullscreen 與子母畫面的
+  //     真實切換、原生播放器 / PiP 視窗渲染 → 只能 Safari 實機驗(harness 是桌面
+  //     Chromium,gate 回 false)。進 PENDING_REGRESSION。
 
   const _IOS_FS_TRACK_MARKER = 'shinkansen-yt-fs';
   let _iosFsBeginHandler = null;
@@ -2755,6 +2758,17 @@
     if (/iP(hone|ad|od)/.test(ua)) return true;
     // iPadOS 桌面版 UA 偽裝成 MacIntel,但有觸控點
     return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+  }
+
+  // 需要「原生字幕軌」通道的平台:iOS / iPadOS Safari(原生全螢幕 + 子母畫面)與
+  // macOS Safari(子母畫面)。子母畫面視窗只搬 <video> 本身,DOM overlay 進不去,
+  // 跟 iOS 原生全螢幕是同一個問題。用能力偵測(webkitSetPresentationMode 是 Safari
+  // 才有的 API)而非 UA,原生 macOS 版與 iOS app on Mac 兩條路徑都涵蓋。
+  // Chromium / Firefox 沒有這個 API → false,整個模組維持 early return。
+  function _usesNativeCueTrack() {
+    if (_isIOSSafari()) return true;
+    return typeof HTMLVideoElement !== 'undefined' &&
+      typeof HTMLVideoElement.prototype.webkitSetPresentationMode === 'function';
   }
 
   // 從 displayCues 組裝原生字幕軌的 cue 陣列:[{ startSec, endSec, text }]。
@@ -2886,15 +2900,35 @@
   }
   SK._ensureIosFsTrack = _ensureIosFsTrack;   // regression spec 用(Chromium 也支援 addTextTrack/VTTCue)
 
-  // 把非我們的字幕軌全壓 hidden,避免原生全螢幕跟 YouTube native track 疊字。
+  // 把非我們的字幕軌全壓 hidden,避免原生全螢幕 / 子母畫面跟 YouTube native track 疊字。
+  // YouTube 自己在 <video> 掛一條「YouTube Captions」軌,presentation mode 離開 inline
+  // (原生全螢幕 / 子母畫面)時切 showing、回 inline 時切 hidden。
+  // 被我們從 showing 壓掉的軌記在 _foreignTracksHiddenByUs,停止翻譯時還原(見
+  // _restoreForeignTextTracks)。
+  const _foreignTracksHiddenByUs = new Set();
   function _hideForeignTextTracks(video) {
     const list = video.textTracks;
     for (let i = 0; i < list.length; i++) {
       const t = list[i];
       if (t && t.__skCreateBy !== _IOS_FS_TRACK_MARKER && t.mode !== 'disabled') {
+        if (t.mode === 'showing') _foreignTracksHiddenByUs.add(t);
         try { t.mode = 'hidden'; } catch (e) {}
       }
     }
+  }
+
+  // 停止翻譯時把先前壓掉的軌還原成 showing——只在 video 仍在原生全螢幕 / 子母畫面時做。
+  // 已回 inline 的話 YouTube 自己早就把軌切回 hidden,此時還原成 showing 反而會在
+  // 視窗內多畫一組原生 cue,所以只清紀錄不動 mode。
+  function _restoreForeignTextTracks(video) {
+    const pm = video.webkitPresentationMode;
+    const outsideInline = pm === 'fullscreen' || pm === 'picture-in-picture';
+    for (const t of _foreignTracksHiddenByUs) {
+      if (outsideInline && t.mode === 'hidden') {
+        try { t.mode = 'showing'; } catch (e) {}
+      }
+    }
+    _foreignTracksHiddenByUs.clear();
   }
 
   // ─── YouTube 字幕字級 scale（全平台統一旋鈕,2026-06-08）──────────────────────
@@ -3033,7 +3067,10 @@
   // 純決策函式(regression 鎖真值表用):
   //   presentationMode: video.webkitPresentationMode(桌面 Chromium 為 undefined)
   //   hasElementFullscreen: document.fullscreenElement 是否有值
+  //   子母畫面:PiP 視窗只有 <video> 本身,overlay 留在網頁上 → track showing。
+  //   不看 hasElementFullscreen——PiP 視窗跟網頁是兩個畫面,網頁有沒有全螢幕都一樣。
   function _iosFsTrackShouldShow(presentationMode, hasElementFullscreen) {
+    if (presentationMode === 'picture-in-picture') return true;
     return presentationMode === 'fullscreen' && !hasElementFullscreen;
   }
   SK._iosFsTrackShouldShow = _iosFsTrackShouldShow;   // regression spec 用
@@ -3055,10 +3092,11 @@
   }
   SK._syncIosFsTrackMode = _syncIosFsTrackMode;   // regression spec 用
 
-  // 主入口:重建 iOS 全螢幕字幕軌 + 綁定全螢幕進出事件。只在 iOS Safari 跑,其他平台直接 return。
+  // 主入口:重建原生字幕軌 + 綁定全螢幕 / 子母畫面進出事件。只在 Safari 系平台跑
+  // (見 _usesNativeCueTrack),其他平台直接 return。
 
   function _refreshIosFsTrack() {
-    if (!_isIOSSafari()) return;
+    if (!_usesNativeCueTrack()) return;
     const video = SK.YT.videoEl || _getVideoEl();
     if (!video || typeof video.addTextTrack !== 'function') return;
     try {
@@ -3090,7 +3128,7 @@
 
   // debounce:一批 _upsertDisplayCue 會連 push 數十條,300ms 合併成一次重建。
   function _scheduleIosFsTrackRefresh() {
-    if (!_isIOSSafari()) return;
+    if (!_usesNativeCueTrack()) return;
     if (_iosFsRefreshPending) return;
     _iosFsRefreshPending = true;
     // 批次 8 C8:callback 加 session 守門——stop 跑完 _teardownIosFsTrack 後 300ms
@@ -3129,8 +3167,10 @@
           try { t.mode = 'disabled'; } catch (e) {}
         }
       }
+      _restoreForeignTextTracks(video);
     } catch (e) {}
   }
+  SK._teardownIosFsTrack = _teardownIosFsTrack;   // regression spec 用
 
   // ─── ASR 子批切分(gap-aware + lead-time aware streaming) ────
   //
