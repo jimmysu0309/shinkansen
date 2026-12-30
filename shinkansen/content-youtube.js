@@ -1109,7 +1109,17 @@
   //   - s 是幻覺值但落在批次時間範圍內 → 不顯示該 entry,但把該 s 當保守邊界
   //     (cap 前一 entry 的 endMs):LLM 認為那裡有新句子開始,寧可留空窗給
   //     heuristic cue / 空白,也不讓前一句的譯文 linger 蓋到下一句語音上
-  // 回 { cues: [{startMs, endMs, text}...] 依 startMs 排序, droppedCount }。
+  //   - 例外（漏段防護）：entry 自己宣告的結束點（e）與下一個 entry 的起點之間，還有
+  //     ASR_LLM_GAP_MIN_SEGS 個以上片段、且相隔 ASR_LLM_GAP_MIN_MS 以上沒有任何 entry
+  //     認領 = 模型漏掉了中間一段。這時不把前一句拉長蓋過去，顯示區間收在它自己宣告的 e：
+  //     那段留給本地分句的 cue（progressive 模式本來就墊著）或留白。原本一律拉到下一個
+  //     entry 的起點 → 一句譯文掛到最長約 30 秒、中間講的內容沒有對應譯文，而且
+  //     replaceRange 會把那段原本好的本地分句 cue 一併清掉。
+  //     門檻刻意高於「e 挑到句中片段」的正常誤差（實測只差句尾 2–4 秒、幾個片段），
+  //     那種情況維持不採信 e。
+  // 回 { cues: [{startMs, endMs, text}...] 依 startMs 排序, droppedCount, gapCount }。
+  SK.ASR_LLM_GAP_MIN_SEGS = 8;
+  SK.ASR_LLM_GAP_MIN_MS = 10000;
   function _resolveAsrEntryTimeline(entries, subSegs, batchEndMs) {
     const startMsSet = new Set(subSegs.map(seg => seg && seg.startMs));
     const spanStart = subSegs[0] ? subSegs[0].startMs : 0;
@@ -1125,7 +1135,7 @@
         if (s > spanStart && s < batchEndMs) caps.push(s);
         continue;
       }
-      valid.push({ s, text });
+      valid.push({ s, text, e: Number(entry.e) });
     }
     valid.sort((a, b) => a.s - b.s);
     const dedup = [];
@@ -1135,15 +1145,25 @@
     }
     caps.sort((a, b) => a - b);
     const cues = [];
+    let gapCount = 0;
     for (let i = 0; i < dedup.length; i++) {
       const cur = dedup[i];
       const nextS = i + 1 < dedup.length ? dedup[i + 1].s : batchEndMs;
       const cap = caps.find(c => c > cur.s && c < nextS);
-      const endMs = cap != null ? cap : nextS;
+      let endMs = cap != null ? cap : nextS;
+      // 漏段防護：自己宣告的 e 到 endMs 之間還有一大段沒人認領的片段 → 收在 e
+      if (Number.isFinite(cur.e) && cur.e > cur.s && cur.e < endMs
+          && endMs - cur.e >= SK.ASR_LLM_GAP_MIN_MS) {
+        let unclaimed = 0;
+        for (const seg of subSegs) {
+          if (seg && seg.startMs >= cur.e && seg.startMs < endMs) unclaimed++;
+        }
+        if (unclaimed >= SK.ASR_LLM_GAP_MIN_SEGS) { endMs = cur.e; gapCount++; }
+      }
       if (endMs <= cur.s) continue; // 防禦:batchEndMs 異常小時不產生零長度 cue
       cues.push({ startMs: cur.s, endMs, text: cur.text });
     }
-    return { cues, droppedCount };
+    return { cues, droppedCount, gapCount };
   }
 
   function _parseAsrResponse(text) {
@@ -1295,24 +1315,36 @@
     let acc = 0;
     let cursor = startMs;
     for (let i = 0; i < pieces.length; i++) {
+      const prevIdeal = startMs + Math.round(durMs * acc / total);
       acc += pieces[i].length;
       let end;
       if (i === pieces.length - 1) {
         end = endMs;   // 末片收在原 endMs
       } else {
         end = startMs + Math.round(durMs * acc / total);
+        // 吸附只接受落在「上一個比例切點」與「下一個比例切點」之間的片段起點。
+        // 原本只要求在 cursor 之後：句內片段起點少又偏後時會吸到很後面的起點，
+        // 下一片的比例切點反而落在 cursor 前面 → 那片整個被丟掉（譯文中間缺一截）、
+        // cursor 還倒退造成時間重疊
+        const nextIdeal = startMs + Math.round(durMs * (acc + pieces[i + 1].length) / total);
+        const floor = Math.max(cursor, prevIdeal);
         let best = null;
         let bestDist = _ASR_SPLIT_SNAP_MS + 1;
         for (const onset of onsets) {
-          if (onset <= cursor) continue;
+          if (onset <= floor || onset >= nextIdeal) continue;
           const d = Math.abs(onset - end);
           if (d < bestDist) { bestDist = d; best = onset; }
         }
         if (best != null && bestDist <= _ASR_SPLIT_SNAP_MS) end = best;
       }
       const pt = pieces[i].trim();
-      if (pt && end > cursor) out.push({ startMs: cursor, endMs: end, text: pt });
-      cursor = end;
+      if (!pt) continue;
+      if (end > cursor) {
+        out.push({ startMs: cursor, endMs: end, text: pt });
+        cursor = end;   // cursor 只前進
+      } else if (out.length) {
+        out[out.length - 1].text += pt;   // 沒有時間可分：併進上一條，不掉字
+      }
     }
     return out.length ? out : whole;
   }
@@ -3296,7 +3328,7 @@
     // v2.0.54:顯示時間軸改由 _resolveAsrEntryTimeline 以片段時間軸分割(不採信 LLM 的 e),
     // 修「AI 分句字幕太早消失 / 下一句太晚出現」:LLM 挑錯句中片段的 e 時,舊邏輯讓
     // 句尾片段 uncovered + cue 提早收
-    const { cues, droppedCount } = _resolveAsrEntryTimeline(entries, subSegs, batchEndMs);
+    const { cues, droppedCount, gapCount } = _resolveAsrEntryTimeline(entries, subSegs, batchEndMs);
     let writtenCount = 0;
     for (const cue of cues) {
       // v1.9.22: 加 `seg &&` null guard 跟 displayCues 同樣 sparse 防禦原則
@@ -3330,6 +3362,7 @@
       entriesReturned: entries.length,
       entriesWritten: writtenCount,
       entriesDropped: droppedCount,
+      entriesGapCapped: gapCount,   // 模型漏段、前一句沒被拉長蓋過去的次數
       captionMapSize: YT.captionMap.size,
     });
   }

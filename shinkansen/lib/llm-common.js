@@ -18,7 +18,7 @@
 
 import { debugLog } from './logger.js';
 import { codedError } from './bg-error.js';
-import { SEP_RE, realignByMarkers, detectOutputLangMismatch } from './system-instruction.js';
+import { SEP_RE, realignByMarkers, reorderByMarkers, detectOutputLangMismatch } from './system-instruction.js';
 
 export const MAX_BACKOFF_MS = 8000;
 // v1.10.46（批次 2-1）：429 Retry-After 等待上限。provider 可能回數百秒的 Retry-After，
@@ -34,6 +34,37 @@ export const FETCH_TIMEOUT_MS = 45_000;
 // 網頁 / 字幕翻譯的逾時重試上限（2026-11-22）：被 abort 的請求照樣計費，同尺寸請求
 // 重送 3 次等於燒 4 倍錢換同樣的逾時；改為只重試 1 次（文件路徑本來就是 1）。
 export const DEFAULT_TIMEOUT_RETRIES = 1;
+// 429（被限流）的重試節奏，跟 5xx / 網路錯誤分開：每分鐘額度通常要十幾到六十秒才恢復，
+// 原本共用 0.5 / 1 / 2 秒的指數退避，3.5 秒內就把重試用完、整批判失敗。
+//   - 伺服器有指定等待時間（Retry-After 標頭，或 classify429 從回應 body 讀到的 retryAfterMs，
+//     例：Gemini 的 RetryInfo.retryDelay）→ 照它等，上限 RETRY_AFTER_CAP_MS
+//   - 沒指定 → 依序用 rateLimitBackoffMs
+//   - 同一個 endpoint 的其他請求一起暫停到同一個時間點（rateLimitGate），恢復時各自錯開
+//     最多 rateLimitJitterMs，避免幾十批並行各自重撞、互相把額度打滿
+// 做成可變物件是給 unit spec 縮短等待用（預設值要等好幾十秒）
+export const RETRY_TUNING = {
+  rateLimitBackoffMs: [3000, 8000, 15000],
+  rateLimitJitterMs: 1500,
+  // 單一請求花在等限流解除的總時間上限：content 端等一批最多 120 秒，超過就算拿到結果也沒人收
+  rateLimitBudgetMs: 60_000,
+};
+// endpoint（URL 去掉 query）→ 限流解除的時間戳（ms）
+const rateLimitGate = new Map();
+function gateKey(url) {
+  return String(url).split('?')[0];
+}
+async function waitForRateLimitGate(url) {
+  const key = gateKey(url);
+  const until = rateLimitGate.get(key);
+  if (!until) return;
+  const now = Date.now();
+  if (until <= now) { rateLimitGate.delete(key); return; }
+  await sleep(until - now + Math.floor(Math.random() * RETRY_TUNING.rateLimitJitterMs));
+}
+/** 測試用：清掉所有 endpoint 的限流暫停狀態 */
+export function _resetRateLimitGate() {
+  rateLimitGate.clear();
+}
 
 export function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -76,13 +107,15 @@ export function attachUsage(err, base) {
 /**
  * fetch LLM endpoint，帶 fetch-level timeout + 429 / 5xx / 網路錯誤退避重試。
  * - timeoutMs 內沒回應 → AbortError → 走網路錯誤 retry path
- * - 收到 429 → 讀 Retry-After header（秒數）等待後重試；沒給 → 指數退避 2^n × 500ms（上限 8s）
+ * - 收到 429 → 照伺服器指定的時間等（Retry-After header 或 classify429 回的 retryAfterMs，上限
+ *   RETRY_AFTER_CAP_MS）；沒給 → RETRY_TUNING.rateLimitBackoffMs。同 endpoint 的其他請求一起暫停
  * - 5xx → 指數退避重試
  * - 重試次數超過 maxRetries → 丟原錯誤
  * - timeoutRetries（預設同 maxRetries）：逾時類單獨的重試上限。文件路徑設 1——放寬到
  *   120s 還逾時代表批太大，重複燒同尺寸請求只會 4 倍計費 0 產出，交呼叫端縮批處理
  * - classify429(bodyJson)：引擎專屬的 429 分類 hook，回 `{ dimension, fatal }`。
- *   dimension 進 log 與 http429 錯誤參數；fatal 非空時直接 throw 不重試（Gemini RPD 每日配額）
+ *   dimension 進 log 與 http429 錯誤參數；fatal 非空時直接 throw 不重試（Gemini RPD 每日配額）；
+ *   retryAfterMs（選用）是從回應 body 讀到的建議等待時間，沒有 Retry-After 標頭時採用
  *
  * v1.10.46（批次 2-2）：abortTimer 涵蓋範圍從「只到 headers 抵達」延伸到「body 讀完」。
  * fetch resolve 只代表 headers 到，行動網路 / proxy 中途吊住時 resp.json() 可無限 pending
@@ -103,8 +136,11 @@ export async function fetchWithRetry(url, body, {
 } = {}) {
   const timeoutRetryCap = (typeof timeoutRetries === 'number') ? timeoutRetries : maxRetries;
   let attempt = 0;
+  let rateLimitWaited = 0;   // 這個請求已經為 429 等了多久
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    // 同 endpoint 有請求剛被限流時，先等到解除再送（計時不算進這次請求的逾時）
+    await waitForRateLimitGate(url);
     const controller = new AbortController();
     const abortTimer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -176,24 +212,32 @@ export async function fetchWithRetry(url, body, {
       await debugLog('warn', 'api', `${logPrefix} 429 rate limit`, {
         dimension: dim,
         retryAfter: retryAfterHeader,
+        retryAfterMs: cls.retryAfterMs,
         attempt,
         error: bodyJson?.error?.message,
       });
 
       if (cls.fatal) throw cls.fatal;
 
-      if (attempt >= maxRetries) {
+      const hinted = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? retryAfterSec * 1000
+        : (Number.isFinite(cls.retryAfterMs) && cls.retryAfterMs > 0 ? cls.retryAfterMs : null);
+      const ladder = RETRY_TUNING.rateLimitBackoffMs;
+      const waitMs = hinted != null
+        ? Math.min(hinted + 100, RETRY_AFTER_CAP_MS)
+        : ladder[Math.min(attempt, ladder.length - 1)];
+
+      if (attempt >= maxRetries || rateLimitWaited + waitMs > RETRY_TUNING.rateLimitBudgetMs) {
         // API 自帶 error.message（英文，ground truth）原樣傳遞不掛 code；
         // 沒帶才用 http429 code 讓 content 端組「HTTP 429（{dim}）」
         const apiMsg = bodyJson?.error?.message;
         if (apiMsg) throw new Error(apiMsg);
         throw codedError('http429', { dim: dim || 'unknown' }, `HTTP 429(${dim || '未知維度'})`);
       }
-
-      const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? Math.min(retryAfterSec * 1000 + 100, RETRY_AFTER_CAP_MS)
-        : Math.min(MAX_BACKOFF_MS, 500 * Math.pow(2, attempt));
-      await sleep(waitMs);
+      rateLimitWaited += waitMs;
+      // 其他並行請求一起等到同一個時間點；自己下一輪進迴圈時也經過同一道閘
+      const key = gateKey(url);
+      rateLimitGate.set(key, Math.max(rateLimitGate.get(key) || 0, Date.now() + waitMs));
       attempt += 1;
     } finally {
       clearTimeout(abortTimer);
@@ -322,7 +366,8 @@ export async function alignAndFallback({
   texts, text, marker, chunkUsage, finishReason, truncatedFinishReason,
   makeTruncatedError, translateOne, targetLanguage, elapsedMs, logPrefix,
 }) {
-  const parts = text.split(SEP_RE).map(s => s.trim().replace(marker.re, ''));
+  const rawParts = text.split(SEP_RE).map(s => s.trim());
+  const parts = rawParts.map(s => s.replace(marker.re, ''));
 
   const perSegmentFallback = async () => {
     const aligned = [];
@@ -375,6 +420,15 @@ export async function alignAndFallback({
       expected: texts.length, got: parts.length, elapsed: elapsedMs,
     });
     aligned = realigned;
+  } else if (texts.length > 1) {
+    // 段數相符但模型把段落順序排錯（«1» … «3» … «2»）：依段首序號排回，不依位置硬對
+    const reordered = reorderByMarkers(rawParts, marker);
+    if (reordered) {
+      await debugLog('warn', 'api', `${logPrefix} segments out of order — reordered via seq markers`, {
+        segments: texts.length, elapsed: elapsedMs,
+      });
+      aligned = reordered;
+    }
   }
 
   if (texts.length > 1 && detectOutputLangMismatch(aligned, targetLanguage)) {
@@ -382,6 +436,35 @@ export async function alignAndFallback({
       segments: texts.length, elapsed: elapsedMs, targetLanguage,
     });
     return perSegmentFallback();
+  }
+
+  // 段數對、但其中幾段是空的（模型只回了序號或直接留白）：只補翻那幾段。
+  // 原本空段原樣回傳，content 端拿到空字串就顯示原文，而且該批已標成翻完、不會再補。
+  // 補翻失敗不讓整批跟著失敗（其他段已是可用的譯文）：那一段維持空的，已花的用量照記。
+  if (texts.length > 1) {
+    const missing = [];
+    for (let i = 0; i < texts.length; i++) {
+      if (!String(aligned[i] || '').trim() && String(texts[i] || '').trim()) missing.push(i);
+    }
+    if (missing.length > 0 && missing.length < texts.length) {
+      const fixed = aligned.slice();
+      let aggUsage = { ...chunkUsage };
+      let filled = 0;
+      for (const i of missing) {
+        try {
+          const r = await translateOne(texts[i]);
+          aggUsage = addUsage(aggUsage, r.usage);
+          if (r.parts[0]) { fixed[i] = r.parts[0]; filled++; }
+        } catch (err) {
+          aggUsage = addUsage(aggUsage, err && err.usage);
+          await debugLog('warn', 'api', `${logPrefix} empty segment refill failed`, { index: i, error: err && err.message });
+        }
+      }
+      await debugLog('warn', 'api', `${logPrefix} empty segments refilled`, {
+        segments: texts.length, empty: missing.length, filled, elapsed: elapsedMs,
+      });
+      return { parts: fixed, usage: aggUsage, hadMismatch: false };
+    }
   }
 
   return { parts: aligned, usage: chunkUsage, hadMismatch: false };

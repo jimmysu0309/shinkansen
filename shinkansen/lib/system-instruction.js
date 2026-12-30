@@ -116,6 +116,39 @@ export function realignByMarkers(text, expectedCount, marker = MARKER_COMPACT) {
   return parts;
 }
 
+/**
+ * 段數相符但模型把段落「順序」排錯時，依段首序號標記排回原順序。
+ *
+ * 動機：送出時每段帶 «N»，模型回來的段數對、SEP 也都在，但偶發把相鄰兩段對調輸出
+ * （«1» … «3» … «2» …）。呼叫端原本段數相符就依位置對回原文，序號直接剝掉不看
+ * → 譯文掛到別段上（字幕是掛到別句的時間軸），而且照樣寫進快取。
+ *
+ * 僅在全部條件成立時回傳排好的結果，任一不成立回傳 null（呼叫端維持依位置對齊）：
+ *   1. 每一段開頭都有序號標記
+ *   2. 序號集合剛好是 1..N 各一次（譯文內文偶然出現 «數字» 不在段首，不會被當成序號）
+ *   3. 順序跟位置不一致（本來就照順序 → 回 null，呼叫端不必多做事）
+ *
+ * @param {string[]} rawParts 以 SEP 切開、尚未剝掉序號標記的各段
+ * @param {{scanRe: RegExp, re: RegExp}} marker MARKER_COMPACT 或 MARKER_STRONG
+ * @returns {string[]|null} 排回原順序且已剝掉段首標記的各段；不需要 / 不能排時回 null
+ */
+export function reorderByMarkers(rawParts, marker = MARKER_COMPACT) {
+  if (!Array.isArray(rawParts) || rawParts.length < 2) return null;
+  const headRe = new RegExp('^\\s*' + marker.scanRe.source + '\\s*', 'i');
+  const n = rawParts.length;
+  const out = new Array(n);
+  let inOrder = true;
+  for (let i = 0; i < n; i++) {
+    const m = String(rawParts[i] || '').match(headRe);
+    if (!m) return null;
+    const idx = parseInt(m[1], 10);
+    if (!(idx >= 1 && idx <= n) || out[idx - 1] !== undefined) return null;
+    out[idx - 1] = String(rawParts[i]).slice(m[0].length).trim();
+    if (idx !== i + 1) inOrder = false;
+  }
+  return inOrder ? null : out;
+}
+
 const MAX_UNITS_PER_CHUNK = DEFAULT_UNITS_PER_BATCH;
 const MAX_CHARS_PER_CHUNK = DEFAULT_CHARS_PER_BATCH;
 

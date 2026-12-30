@@ -5,7 +5,7 @@
 import { debugLog } from './logger.js';
 // v1.5.7: DELIMITER / packChunks / buildEffectiveSystemInstruction 抽到共用模組，
 // 與 lib/openai-compat.js 共用同一份「翻譯 batch 構建」邏輯。
-import { DELIMITER, SEP_RE, MARKER_COMPACT, packChunks, buildEffectiveSystemInstruction, isValidGlossaryEntry, detectOutputLangMismatch, realignByMarkers } from './system-instruction.js';
+import { DELIMITER, SEP_RE, MARKER_COMPACT, packChunks, buildEffectiveSystemInstruction, isValidGlossaryEntry, detectOutputLangMismatch, realignByMarkers, reorderByMarkers } from './system-instruction.js';
 import { codedError, markIfAuthFailure } from './bg-error.js'; // 使用者面對錯誤帶 error code 過協定，content 端查 dict 翻譯
 // 2026-09-12 批次 6（§5.1）：fetchWithRetry / 逐段 fallback + realign / JSON 剝殼 / 空輸出 finishReason
 // 訊息表 / 分批外層全部收斂到 lib/llm-common.js，與 lib/openai-compat.js 共用單一實作。
@@ -175,12 +175,36 @@ function extractQuotaDimension(json) {
   const details = json?.error?.details;
   if (!Array.isArray(details)) return null;
   for (const d of details) {
-    const metric = d?.quotaMetric || d?.metric || '';
-    const id = d?.quotaId || '';
-    const haystack = `${metric} ${id}`.toLowerCase();
-    if (haystack.includes('perday') || haystack.includes('_day')) return 'RPD';
-    if (haystack.includes('tokens') && haystack.includes('minute')) return 'TPM';
-    if (haystack.includes('requests') && haystack.includes('minute')) return 'RPM';
+    // QuotaFailure 把各項額度放在 violations 陣列裡；也接受欄位直接掛在 detail 上的扁平形狀
+    const items = Array.isArray(d?.violations) ? [d, ...d.violations] : [d];
+    for (const it of items) {
+      const metric = it?.quotaMetric || it?.metric || '';
+      const id = it?.quotaId || '';
+      const haystack = `${metric} ${id}`.toLowerCase();
+      if (haystack.includes('perday') || haystack.includes('_day')) return 'RPD';
+      if (haystack.includes('tokens') && haystack.includes('minute')) return 'TPM';
+      if (haystack.includes('requests') && haystack.includes('minute')) return 'RPM';
+    }
+  }
+  return null;
+}
+
+/**
+ * 從 Gemini 429 的 response body 讀建議等待時間（毫秒）。
+ * Gemini 不一定送 Retry-After 標頭，等待秒數放在 error.details 裡的 RetryInfo：
+ * `{ "@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s" }`
+ *（也可能帶小數，例 "36.5s"）。讀不到回 null。
+ */
+function extractRetryDelayMs(json) {
+  const details = json?.error?.details;
+  if (!Array.isArray(details)) return null;
+  for (const d of details) {
+    const raw = d?.retryDelay;
+    if (typeof raw !== 'string') continue;
+    const m = raw.trim().match(/^(\d+(?:\.\d+)?)s$/);
+    if (!m) continue;
+    const ms = Math.round(parseFloat(m[1]) * 1000);
+    if (ms > 0) return ms;
   }
   return null;
 }
@@ -201,6 +225,7 @@ function classifyGemini429(bodyJson) {
   const dimension = extractQuotaDimension(bodyJson);
   return {
     dimension,
+    retryAfterMs: extractRetryDelayMs(bodyJson),
     fatal: dimension === 'RPD'
       ? new DailyQuotaExceededError('今日 Gemini API 配額已用盡(RPD 達上限),請明天再試或升級付費層級。')
       : null,
@@ -1006,6 +1031,32 @@ export async function translateBatchStream(texts, settings, glossary, fixedGloss
         expected: texts.length, got: translations.length, elapsed,
       });
     }
+  } else if (texts.length > 1) {
+    // 段數相符但模型把段落順序排錯：依段首序號排回（同 non-streaming alignAndFallback）。
+    // 增量 emit 時是依位置送出的，順序錯的那幾段用排好的版本重新 emit 覆蓋
+    const reordered = reorderByMarkers(allText.split(SEP_RE).map(s => s.trim()), MARKER_COMPACT);
+    if (reordered) {
+      await debugLog('warn', 'api', 'gemini stream segments out of order — reordered via seq markers', {
+        segments: texts.length, elapsed,
+      });
+      if (callbacks.onSegment) {
+        for (let i = 0; i < reordered.length; i++) {
+          if (reordered[i] !== translations[i]) callbacks.onSegment(i, reordered[i], false);
+        }
+      }
+      translations = reordered;
+    }
+  }
+
+  // 段數對、但其中幾段是空的（模型只回了序號或留白）：串流路徑沒有逐段補翻，掛進既有
+  // hadMismatch 通道——background 不寫快取 + 記帳，content 端改走 non-streaming 重翻，
+  // 那條路徑的 alignAndFallback 會只補翻空的那幾段
+  if (!hadMismatch && texts.length > 1
+      && translations.some((t, i) => !String(t || '').trim() && String(texts[i] || '').trim())) {
+    await debugLog('warn', 'api', 'gemini stream empty segment — flag hadMismatch for retry', {
+      segments: texts.length, elapsed,
+    });
+    hadMismatch = true;
   }
 
   // v2.0.77:段數對齊但整批輸出語言錯(同 non-streaming translateChunk 的 v2.0.52
