@@ -187,3 +187,27 @@
     --c-fff7ed: #362918;
   }
 }
+
+/* ── 下拉選單箭頭 ─────────────────────────────────────────────
+   原生箭頭的位置不受 padding 控制，會貼著右邊線；統一關掉原生外觀、自繪箭頭，
+   距右緣 10px，四個頁面（含 iOS）同一套。選擇器用 :root + :not() 墊高權重，
+   蓋過各頁 `background:` / `padding:` 簡寫（那些規則只留下底色與其餘三邊 padding）。
+   箭頭顏色寫在 SVG 內、不能吃色票，所以淺 / 深各一張。 */
+:root {
+  --sk-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e6e73' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sk-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aeaeb2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+:root select:not([multiple]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: var(--sk-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 10px 6px;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
