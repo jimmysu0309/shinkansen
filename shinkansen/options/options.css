@@ -3,20 +3,20 @@
    系統深色模式下的部分瀏覽器、強制深色模式旗標 / 外掛）就會讓 UA 把表單控制項的
    預設文字色與下拉箭頭畫成白色 —— 白底白字，欄位明明有值卻看起來全空。
    宣告 light 讓 UA 一律用淺色 appearance 畫原生控制項。 */
-:root { color-scheme: light; }
+/* 現行：color-scheme 在 lib/theme.css 宣告為 light dark，配色走該檔色票（淺 / 深成對） */
 
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
-  background: #f5f5f7;
-  color: #1d1d1f;
+  background: var(--sk-page-bg);
+  color: var(--c-1d1d1f);
 }
 
 .container {
   max-width: 720px;
   margin: 40px auto;
   padding: 32px;
-  background: #fff;
+  background: var(--c-ffffff);
   border-radius: 12px;
   box-shadow: 0 4px 20px rgba(0,0,0,.06);
 }
@@ -32,14 +32,15 @@ h1 { margin: 0 0 16px; font-size: 22px; display: flex; align-items: center; gap:
   line-height: 1;
   padding: 8px 14px;
   border-radius: 999px;
-  background: #0071e3;
+  background: var(--c-0071e3);
   color: #fff;
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
 }
-.ios-promo:hover { background: #005bb5; }
-h2 { margin: 28px 0 12px; font-size: 15px; color: #0071e3; border-bottom: 1px solid #eee; padding-bottom: 6px; }
+.ios-promo:hover { background: var(--c-005bb5); }
+/* 區段標題用內文色，不用品牌藍：藍色在本頁代表「可點」（連結、按鈕），標題同色會被誤認成連結 */
+h2 { margin: 28px 0 12px; font-size: 16px; font-weight: 600; color: var(--c-1d1d1f); border-bottom: 1px solid var(--c-eeeeee); padding-bottom: 6px; }
 
 section { margin-bottom: 20px; }
 
@@ -47,10 +48,25 @@ label {
   display: block;
   margin: 12px 0;
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
 }
 
 label.switch { display: flex; align-items: center; gap: 8px; }
+
+/* 核取方塊 + 標題 + 說明（label.toggle）：標題與說明分兩行、說明對齊標題左緣。
+   不設時三者全是 inline，標題與灰色說明接成同一行文字，分不出哪裡是選項名稱。
+   版面與 label.checkbox-label + .checkbox-body（Debug 分頁）一致 */
+label.toggle {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: start;
+  margin: 10px 0;
+  cursor: pointer;
+}
+label.toggle > input[type="checkbox"] { grid-row: 1 / span 2; margin: 2px 0 0; }
+label.toggle > small { grid-column: 2; line-height: 1.5; }
 
 label.checkbox-label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; margin: 10px 0; }
 label.checkbox-label input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; }
@@ -68,14 +84,14 @@ textarea {
   width: 100%;
   margin-top: 4px;
   padding: 8px 10px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font: 13px -apple-system, 'PingFang TC', monospace;
   box-sizing: border-box;
-  background: #fff;
+  background: var(--c-ffffff);
   /* issue #57：背景鎖死淺色就必須連文字色一起鎖，否則深色 appearance 下 UA 預設
      文字色是白的 → 白底白字。這是 :root color-scheme 之外的第二層保險。 */
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
 }
 
 textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-serif; }
@@ -94,18 +110,18 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
 .ghost-btn {
   flex: 0 0 auto;
   padding: 0 12px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
-  background: #f5f5f7;
-  color: #1d1d1f;
+  background: var(--c-f5f5f7);
+  color: var(--c-1d1d1f);
   font: 13px -apple-system, 'PingFang TC', sans-serif;
   cursor: pointer;
   white-space: nowrap;
 }
-.ghost-btn:hover { background: #ececef; }
-.ghost-btn:active { background: #e0e0e5; }
-.ghost-btn[data-state="loading"] { color: #86868b; cursor: wait; }
-.ghost-btn:disabled { color: #c7c7cc; cursor: not-allowed; background: transparent; }
+.ghost-btn:hover { background: var(--c-ececef); }
+.ghost-btn:active { background: var(--c-e0e0e5); }
+.ghost-btn[data-state="loading"] { color: var(--c-86868b); cursor: wait; }
+.ghost-btn:disabled { color: var(--c-c7c7cc); cursor: not-allowed; background: transparent; }
 
 /* v1.5.7: API Key 測試結果訊息列（成功綠 / 失敗紅 / 進行中灰） */
 .api-test-result {
@@ -115,19 +131,19 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
   font-size: 12px;
   line-height: 1.4;
 }
-.api-test-result[data-state="ok"]      { background: #ecfdf3; color: #117a3e; border: 1px solid #b6efc9; }
-.api-test-result[data-state="fail"]    { background: #fff1f0; color: #c1312b; border: 1px solid #f5c1bd; }
-.api-test-result[data-state="loading"] { background: #f2f2f7; color: #555;    border: 1px solid #e5e5ea; }
+.api-test-result[data-state="ok"]      { background: var(--c-ecfdf3); color: var(--c-117a3e); border: 1px solid var(--c-b6efc9); }
+.api-test-result[data-state="fail"]    { background: var(--c-fff1f0); color: var(--c-c1312b); border: 1px solid var(--c-f5c1bd); }
+.api-test-result[data-state="loading"] { background: var(--c-f2f2f7); color: var(--c-555555);    border: 1px solid var(--c-e5e5ea); }
 
 /* v1.8.41:Firefox HTTPS-Only Mode 警告（橘色 attention，不到 error 等級） */
 .firefox-https-warn:not([hidden]) {
   display: block;
   margin-top: 6px;
   padding: 8px 10px;
-  background: #fff8eb;
-  border: 1px solid #f5d987;
+  background: var(--c-fff8eb);
+  border: 1px solid var(--c-f5d987);
   border-radius: 6px;
-  color: #855900;
+  color: var(--c-855900);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -138,10 +154,10 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
   display: block;
   margin-top: 6px;
   padding: 8px 10px;
-  background: #fff8eb;
-  border: 1px solid #f5d987;
+  background: var(--c-fff8eb);
+  border: 1px solid var(--c-f5d987);
   border-radius: 6px;
-  color: #855900;
+  color: var(--c-855900);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -155,17 +171,17 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
   padding: 1px 8px;
   border: 1px solid transparent;
   border-radius: 10px;
-  background: #f0f0f2;
-  color: #6e6e73;
+  background: var(--c-f0f0f2);
+  color: var(--c-6e6e73);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.5;
   vertical-align: 1px;
 }
 .prompt-status.is-custom {
-  border-color: #f0c27a;
-  background: #fff4e5;
-  color: #855900;
+  border-color: var(--c-f0c27a);
+  background: var(--c-fff4e5);
+  color: var(--c-855900);
   font-weight: 600;
 }
 .prompt-status--block { margin-left: 0; }
@@ -174,18 +190,18 @@ textarea { resize: vertical; font-family: -apple-system, 'PingFang TC', sans-ser
 /* 自行輸入模型 ID（v0.64） */
 /* v1.6.15: .custom-model-row 隨全域 model dropdown 一起移除（自行輸入欄位失效） */
 
-.muted { color: #86868b; font-size: 12px; }
+.muted { color: var(--c-86868b); font-size: 12px; }
 
 /* Temperature 欄位「模型不支援」註記：獨立一行，與一般說明以粗細 + 左側色條雙通道區分
    （不只靠顏色）；停用的輸入框降透明度。文件翻譯設定頁共用本檔 */
-.temp-note { display: block; margin: 4px 0 2px; padding-left: 8px; border-left: 2px solid #ff9500; font-weight: 600; color: #6e6e73; }
+.temp-note { display: block; margin: 4px 0 2px; padding-left: 8px; border-left: 2px solid var(--c-ff9500); font-weight: 600; color: var(--c-6e6e73); }
 .temp-note[hidden] { display: none; }
 input[type="number"]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .actions {
   margin-top: 28px;
   padding-top: 20px;
-  border-top: 1px solid #eee;
+  border-top: 1px solid var(--c-eeeeee);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -193,7 +209,7 @@ input[type="number"]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 button.primary {
   padding: 10px 24px;
-  background: #0071e3;
+  background: var(--c-0071e3);
   color: #fff;
   border: 0;
   border-radius: 8px;
@@ -201,7 +217,7 @@ button.primary {
   font-weight: 600;
   cursor: pointer;
 }
-button.primary:hover { background: #0077ed; }
+button.primary:hover { background: var(--c-0077ed); }
 
 button.secondary {
   /* v1.6.17: 高度與字級對齊 .primary(padding 9px 20px + font-size 14px),
@@ -210,14 +226,14 @@ button.secondary {
      box-sizing: content-box 下 secondary 總高 ≈ 9*2 + 14*1.2 + 2(border) ≈ 38px;
      primary 總高 ≈ 10*2 + 14*1.2 ≈ 37px，差距在 1px 內視覺一致。 */
   padding: 9px 20px;
-  background: #fff;
-  color: #0071e3;
-  border: 1px solid #0071e3;
+  background: var(--c-ffffff);
+  color: var(--c-0071e3);
+  border: 1px solid var(--c-0071e3);
   border-radius: 8px;
   font-size: 14px;
   cursor: pointer;
 }
-button.secondary:hover { background: #f0f7ff; }
+button.secondary:hover { background: var(--c-f0f7ff); }
 
 .btn-row { display: flex; gap: 8px; }
 
@@ -237,23 +253,23 @@ button.secondary:hover { background: #f0f7ff; }
   transition: opacity .3s;
 }
 .save-bar.dirty {
-  background: #ff3b30;
+  background: var(--c-ff3b30);
   color: #fff;
 }
 .save-bar.saved {
-  background: #34c759;
+  background: var(--c-34c759);
   color: #fff;
 }
 
 kbd {
-  background: #f5f5f7;
-  border: 1px solid #d2d2d7;
+  background: var(--c-f5f5f7);
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 4px;
   padding: 1px 6px;
   font: 11px 'SF Mono', monospace;
 }
 
-a { color: #0071e3; text-decoration: none; }
+a { color: var(--c-0071e3); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
 /* ═══ v0.86: Tab 切換 ═══ */
@@ -266,16 +282,18 @@ a:hover { text-decoration: underline; }
   flex-wrap: wrap;
   gap: 0;
   margin-bottom: 24px;
-  border-bottom: 2px solid #eee;
+  border-bottom: 2px solid var(--c-eeeeee);
 }
 .tab-btn {
-  padding: 10px 18px;
+  /* 水平 14px：繁中 / 簡中 / 日 / 韓八顆分頁在 720px 內容寬排成一列（18px 時最後一顆
+     「Debug」會單獨掉到第二列）。西文語系字長仍會折行，由 flex-wrap 處理 */
+  padding: 10px 14px;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
   font: 14px -apple-system, 'PingFang TC', sans-serif;
-  color: #86868b;
+  color: var(--c-86868b);
   cursor: pointer;
   transition: color .15s, border-color .15s;
   /* v1.5.6: 7 個 tab 後 flex 分配寬度被壓縮，禁止文字折行——
@@ -283,10 +301,10 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
   flex-shrink: 0;
 }
-.tab-btn:hover { color: #1d1d1f; }
+.tab-btn:hover { color: var(--c-1d1d1f); }
 .tab-btn.active {
-  color: #0071e3;
-  border-bottom-color: #0071e3;
+  color: var(--c-0071e3);
+  border-bottom-color: var(--c-0071e3);
   font-weight: 600;
 }
 .tab-panel { display: none; }
@@ -308,7 +326,7 @@ a:hover { text-decoration: underline; }
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #86868b;
+  color: var(--c-86868b);
   margin: 0;
 }
 .usage-date-label > :first-child {
@@ -322,11 +340,11 @@ a:hover { text-decoration: underline; }
 #usage-to-now {
   height: 32px;
   padding: 0 8px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font: 13px -apple-system, 'PingFang TC', sans-serif;
-  color: #1d1d1f;
-  background: #fff;
+  color: var(--c-1d1d1f);
+  background: var(--c-ffffff);
   box-sizing: border-box;
   margin: 0;
   line-height: 1;
@@ -406,20 +424,20 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   padding-right: 4px; /* 給 native dropdown caret 留空間 */
 }
 .usage-time-sep {
-  color: #86868b;
+  color: var(--c-86868b);
   font-weight: 600;
   padding: 0 2px;
 }
 #usage-to-now {
   /* 跟 input/select 同高同邊框，但加 hover 顏色暗示可點 */
-  background: #f5f5f7;
+  background: var(--c-f5f5f7);
   cursor: pointer;
   padding: 0 14px;
   /* v1.5.7: 貼第一列最右，與第二列右側的「全部模型」select 對齊形成兩端勻稱 */
   margin-left: auto;
 }
-#usage-to-now:hover  { background: #ececef; }
-#usage-to-now:active { background: #e0e0e5; }
+#usage-to-now:hover  { background: var(--c-ececef); }
+#usage-to-now:active { background: var(--c-e0e0e5); }
 /* v1.2.60: 搜尋框；v1.3.2: flex 排列含模型篩選；v1.5.7: 同 .usage-controls 規格對齊 */
 .usage-search-row {
   display: flex;
@@ -434,17 +452,17 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   min-width: 0;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font: 13px -apple-system, 'PingFang TC', sans-serif;
-  color: #1d1d1f;
-  background: #fff;
+  color: var(--c-1d1d1f);
+  background: var(--c-ffffff);
   box-sizing: border-box;
   margin: 0;
 }
 .usage-search-row input[type="text"]:focus {
   outline: none;
-  border-color: #0071e3;
+  border-color: var(--c-0071e3);
 }
 /* v1.3.2: 模型篩選下拉；v1.5.7: 寬度收斂、與其他 widget 同高 */
 .usage-search-row select {
@@ -452,18 +470,18 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   width: 200px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font: 13px -apple-system, 'PingFang TC', sans-serif;
-  color: #1d1d1f;
-  background: #fff;
+  color: var(--c-1d1d1f);
+  background: var(--c-ffffff);
   cursor: pointer;
   box-sizing: border-box;
   margin: 0;
 }
 .usage-search-row select:focus {
   outline: none;
-  border-color: #0071e3;
+  border-color: var(--c-0071e3);
 }
 /* 多了裝置篩選時四段仍要同列：兩個下拉各縮一點，讓出搜尋框的空間 */
 @media (min-width: 481px) {
@@ -482,9 +500,9 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   /* v1.5.7: 改 height-based 對齊到 32px，與 input / select 同高 */
   height: 32px;
   padding: 0 16px;
-  border: 1px solid #d2d2d7;
-  background: #fff;
-  color: #1d1d1f;
+  border: 1px solid var(--c-d2d2d7);
+  background: var(--c-ffffff);
+  color: var(--c-1d1d1f);
   font: 13px -apple-system, 'PingFang TC', sans-serif;
   cursor: pointer;
   transition: background .15s, color .15s;
@@ -495,11 +513,11 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .gran-btn:last-child { border-radius: 0 6px 6px 0; }
 .gran-btn:not(:first-child) { border-left: none; }
 .gran-btn.active {
-  background: #0071e3;
+  background: var(--c-0071e3);
   color: #fff;
-  border-color: #0071e3;
+  border-color: var(--c-0071e3);
 }
-.gran-btn.active + .gran-btn { border-left-color: #0071e3; }
+.gran-btn.active + .gran-btn { border-left-color: var(--c-0071e3); }
 
 /* 彙總卡片 */
 .usage-summary {
@@ -509,7 +527,7 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   margin-bottom: 20px;
 }
 .summary-card {
-  background: #f5f5f7;
+  background: var(--c-f5f5f7);
   border-radius: 8px;
   padding: 14px 12px;
   text-align: center;
@@ -517,14 +535,14 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .summary-value {
   font-size: 20px;
   font-weight: 700;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .summary-label {
   font-size: 11px;
-  color: #86868b;
+  color: var(--c-86868b);
   margin-top: 4px;
 }
 
@@ -533,8 +551,8 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   position: relative;
   height: 260px;
   margin-bottom: 24px;
-  background: #fafafa;
-  border: 1px solid #eee;
+  background: var(--c-fafafa);
+  border: 1px solid var(--c-eeeeee);
   border-radius: 8px;
   padding: 12px;
 }
@@ -543,7 +561,7 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .usage-table-wrapper {
   max-height: 400px;
   overflow-y: auto;
-  border: 1px solid #eee;
+  border: 1px solid var(--c-eeeeee);
   border-radius: 8px;
 }
 .usage-table {
@@ -554,15 +572,15 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .usage-table thead {
   position: sticky;
   top: 0;
-  background: #f5f5f7;
+  background: var(--c-f5f5f7);
 }
 .usage-table th,
 .usage-table td {
   padding: 8px 10px;
   text-align: left;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--c-eeeeee);
 }
-.usage-table th { font-weight: 600; color: #86868b; font-size: 11px; text-transform: uppercase; }
+.usage-table th { font-weight: 600; color: var(--c-86868b); font-size: 11px; text-transform: uppercase; }
 .usage-table th.num,
 .usage-table td.num { text-align: right; }
 /* preset label 自 v1.8.19 起放寬至 30 字元，避免長 label 撐寬整列；
@@ -574,7 +592,7 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.usage-table tbody tr:hover { background: #f0f7ff; }
+.usage-table tbody tr:hover { background: var(--c-f0f7ff); }
 .usage-table .site-url {
   display: block;
   max-width: 200px;
@@ -582,20 +600,20 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: #86868b;
+  color: var(--c-86868b);
 }
 
 .usage-cache-hit {
   display: block;
   font-size: 11px;
-  color: #86868b;
+  color: var(--c-86868b);
   white-space: nowrap;
 }
 
 /* 術語表抽取紀錄的標題前綴標籤 */
 .usage-source-tag {
   font-size: 11px;
-  color: #86868b;
+  color: var(--c-86868b);
 }
 
 /* v1.8.39: 用量明細分頁 */
@@ -629,23 +647,31 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   margin-bottom: 12px;
 }
 .log-toolbar select {
+  /* 全域 select { width: 100% } 會讓兩顆篩選下拉各佔一整列；工具列內依內容寬並排 */
+  width: auto;
+  margin-top: 0;
+  flex: 0 1 auto;
   padding: 6px 8px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font-size: 12px;
-  background: #fff;
+  background: var(--c-ffffff);
 }
 .log-toolbar input[type="text"] {
+  margin-top: 0;
   flex: 1;
   min-width: 120px;
   padding: 6px 10px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font-size: 12px;
 }
+/* 工具列內的按鈕跟同列的下拉 / 搜尋欄同高同字級（預設 secondary 是 38px 高、14px 字，
+   放在 12px 字的篩選列裡會比兩側控制項高出一截） */
+.log-toolbar button.secondary { padding: 6px 12px; font-size: 12px; }
 .log-autoscroll-label {
   font-size: 12px;
-  color: #86868b;
+  color: var(--c-86868b);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -656,9 +682,9 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .log-table-wrapper {
   max-height: 520px;
   overflow-y: auto;
-  border: 1px solid #e5e5ea;
+  border: 1px solid var(--c-e5e5ea);
   border-radius: 8px;
-  background: #fff;
+  background: var(--c-ffffff);
 }
 .log-table {
   width: 100%;
@@ -668,21 +694,21 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 }
 .log-table thead { position: sticky; top: 0; z-index: 1; }
 .log-table th {
-  background: #f5f5f7;
+  background: var(--c-f5f5f7);
   padding: 6px 8px;
   text-align: left;
   font-weight: 600;
   font-size: 11px;
-  color: #86868b;
-  border-bottom: 1px solid #e5e5ea;
+  color: var(--c-86868b);
+  border-bottom: 1px solid var(--c-e5e5ea);
 }
 .log-table td {
   padding: 5px 8px;
-  border-bottom: 1px solid #f0f0f2;
+  border-bottom: 1px solid var(--c-f0f0f2);
   vertical-align: top;
   line-height: 1.4;
 }
-.log-table tbody tr:hover { background: #f0f7ff; }
+.log-table tbody tr:hover { background: var(--c-f0f7ff); }
 .log-col-time { width: 75px; white-space: nowrap; }
 .log-col-cat  { width: 80px; }
 .log-col-lvl  { width: 44px; }
@@ -690,6 +716,7 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 
 /* 分類標籤 */
 .log-cat {
+  white-space: nowrap; /* 「exchange-rate」這類含連字號的分類名不折成兩行 */
   display: inline-block;
   padding: 1px 6px;
   border-radius: 4px;
@@ -697,36 +724,36 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   font-weight: 600;
   font-family: -apple-system, 'PingFang TC', sans-serif;
 }
-.log-cat-translate  { background: #e8f5e9; color: #2e7d32; }
-.log-cat-api        { background: #e3f2fd; color: #1565c0; }
-.log-cat-cache      { background: #fff3e0; color: #e65100; }
-.log-cat-glossary   { background: #f3e5f5; color: #6a1b9a; }
-.log-cat-spa        { background: #e0f7fa; color: #00695c; }
-.log-cat-system     { background: #f5f5f5; color: #616161; }
+.log-cat-translate  { background: var(--c-e8f5e9); color: var(--c-2e7d32); }
+.log-cat-api        { background: var(--c-e3f2fd); color: var(--c-1565c0); }
+.log-cat-cache      { background: var(--c-fff3e0); color: var(--c-e65100); }
+.log-cat-glossary   { background: var(--c-f3e5f5); color: var(--c-6a1b9a); }
+.log-cat-spa        { background: var(--c-e0f7fa); color: var(--c-00695c); }
+.log-cat-system     { background: var(--c-f5f5f5); color: var(--c-616161); }
 /* 2026-09-12 批次 6：補齊 logger 實際會出現、原本沒底色的分類 */
-.log-cat-inject       { background: #e8eaf6; color: #283593; }
-.log-cat-guard        { background: #fce4ec; color: #ad1457; }
+.log-cat-inject       { background: var(--c-e8eaf6); color: var(--c-283593); }
+.log-cat-guard        { background: var(--c-fce4ec); color: var(--c-ad1457); }
 .log-cat-youtube,
-.log-cat-youtube-debug{ background: #ffebee; color: #c62828; }
-.log-cat-drive        { background: #fffde7; color: #f57f17; }
-.log-cat-scan         { background: #ede7f6; color: #4527a0; }
-.log-cat-summary      { background: #e0f2f1; color: #00695c; }
+.log-cat-youtube-debug{ background: var(--c-ffebee); color: var(--c-c62828); }
+.log-cat-drive        { background: var(--c-fffde7); color: var(--c-f57f17); }
+.log-cat-scan         { background: var(--c-ede7f6); color: var(--c-4527a0); }
+.log-cat-summary      { background: var(--c-e0f2f1); color: var(--c-00695c); }
 .log-cat-update-check,
 .log-cat-exchange-rate,
-.log-cat-host-settings{ background: #eceff1; color: #455a64; }
+.log-cat-host-settings{ background: var(--c-eceff1); color: var(--c-455a64); }
 
 /* 等級 */
 .log-lvl { font-weight: 600; }
-.log-lvl-info  { color: #1565c0; }
-.log-lvl-warn  { color: #e65100; }
-.log-lvl-error { color: #c62828; }
+.log-lvl-info  { color: var(--c-1565c0); }
+.log-lvl-warn  { color: var(--c-e65100); }
+.log-lvl-error { color: var(--c-c62828); }
 
 /* 訊息 */
 .log-msg-text {
   word-break: break-word;
 }
-.log-row-error td { background: #fff5f5; }
-.log-row-warn td  { background: #fffde7; }
+.log-row-error td { background: var(--c-fff5f5); }
+.log-row-warn td  { background: var(--c-fffde7); }
 
 /* data 展開 */
 .log-data-toggle {
@@ -734,24 +761,24 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   margin-left: 6px;
   padding: 0 4px;
   font-size: 10px;
-  color: #0071e3;
+  color: var(--c-0071e3);
   cursor: pointer;
-  border: 1px solid #0071e3;
+  border: 1px solid var(--c-0071e3);
   border-radius: 3px;
   background: none;
   vertical-align: middle;
 }
-.log-data-toggle:hover { background: #e3f2fd; }
+.log-data-toggle:hover { background: var(--c-e3f2fd); }
 .log-data-detail {
   display: none;
   margin-top: 4px;
   padding: 6px 8px;
-  background: #f9f9fb;
+  background: var(--c-f9f9fb);
   border-radius: 4px;
   font-size: 11px;
   white-space: pre-wrap;
   word-break: break-all;
-  color: #333;
+  color: var(--c-333333);
   max-height: 200px;
   overflow-y: auto;
 }
@@ -759,8 +786,8 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 
 /* v1.5.7: 搜尋命中字串高亮（含批次內容搜尋的 inputPreview / outputPreview） */
 .log-search-hit {
-  background: #fff3a0;
-  color: #1d1d1f;
+  background: var(--c-fff3a0);
+  color: var(--c-1d1d1f);
   border-radius: 2px;
   padding: 0 1px;
 }
@@ -769,24 +796,24 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .log-status {
   margin-top: 8px;
   font-size: 12px;
-  color: #86868b;
+  color: var(--c-86868b);
 }
 
 .log-devtools-option {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid #e5e5ea;
+  border-top: 1px solid var(--c-e5e5ea);
 }
 
 /* ═══ v1.0.29: 固定術語表 ═══════════════════════════════════ */
 .glossary-scope-title {
   font-size: 13px;
   font-weight: 600;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   margin: 16px 0 8px;
 }
 .glossary-table-wrapper {
-  border: 1px solid #e5e5ea;
+  border: 1px solid var(--c-e5e5ea);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -796,17 +823,17 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   font-size: 13px;
 }
 .glossary-edit-table th {
-  background: #f5f5f7;
+  background: var(--c-f5f5f7);
   padding: 6px 10px;
   text-align: left;
   font-weight: 600;
   font-size: 11px;
-  color: #86868b;
-  border-bottom: 1px solid #e5e5ea;
+  color: var(--c-86868b);
+  border-bottom: 1px solid var(--c-e5e5ea);
 }
 .glossary-edit-table td {
   padding: 4px 6px;
-  border-bottom: 1px solid #f0f0f2;
+  border-bottom: 1px solid var(--c-f0f0f2);
 }
 .glossary-edit-table td input {
   width: 100%;
@@ -819,22 +846,22 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   margin: 0;
 }
 .glossary-edit-table td input:focus {
-  border-color: #0071e3;
-  background: #fff;
+  border-color: var(--c-0071e3);
+  background: var(--c-ffffff);
   outline: none;
 }
 .glossary-col-action { width: 36px; text-align: center; }
 .glossary-delete-row {
   background: none;
   border: none;
-  color: #ff3b30;
+  color: var(--c-ff3b30);
   font-size: 16px;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 4px;
   line-height: 1;
 }
-.glossary-delete-row:hover { background: #fff5f5; }
+.glossary-delete-row:hover { background: var(--c-fff5f5); }
 .glossary-add-btn {
   margin-top: 8px;
   font-size: 12px;
@@ -871,16 +898,16 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 .glossary-domain-name {
   font-size: 14px;
   font-weight: 600;
-  color: #0071e3;
+  color: var(--c-0071e3);
 }
 .glossary-delete-domain-btn {
-  color: #ff3b30;
-  border-color: #ff3b30;
+  color: var(--c-ff3b30);
+  border-color: var(--c-ff3b30);
   font-size: 12px;
   padding: 4px 12px;
 }
 
-.glossary-delete-domain-btn:hover { background: #fff5f5; }
+.glossary-delete-domain-btn:hover { background: var(--c-fff5f5); }
 
 /* v1.5.6: 中國用語黑名單表格——禁用詞 / 替換詞欄位寬度收窄，
    讓備註欄能拿到剩餘空間（中英文混雜的說明往往較長）。 */
@@ -902,8 +929,8 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   min-width: 380px;
   max-width: min(600px, 80vw);
   padding: 8px 10px;
-  background: #fff;
-  border: 1px solid #0071e3;
+  background: var(--c-ffffff);
+  border: 1px solid var(--c-0071e3);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
   z-index: 10;
 }
@@ -911,31 +938,36 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 /* v1.4.13: 翻譯快捷鍵三張 preset card */
 .preset-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  /* 最小欄寬 220px：720px 內容寬剛好排三欄（3×220 + 2×12 = 684），三組預設同一列不落單；
+     240px 時只排得下兩欄，第三張掉到下一列 */
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
   margin-top: 10px;
 }
 .preset-card {
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 8px;
   padding: 14px;
-  background: #fbfbfd;
+  background: var(--c-fbfbfd);
 }
 /* v1.6.14: 主要預設視覺強化——藍邊 + 淡藍底突顯 */
 .preset-card-primary {
-  border: 2px solid #0071e3;
-  background: #f0f6ff;
+  border: 2px solid var(--c-0071e3);
+  background: var(--c-f0f6ff);
   box-shadow: 0 2px 6px rgba(0, 113, 227, 0.08);
 }
 .preset-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* 三欄時卡片內寬約 200px，標題與快速鍵錄製鈕排不下同一列就折成兩列（錄製鈕維持固定寬，三張卡對齊） */
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-bottom: 10px;
   font-size: 14px;
 }
-.preset-card-header strong { color: #1d1d1f; }
-.preset-card-primary .preset-card-header strong { color: #0071e3; font-size: 15px; }
+.preset-card-header strong { color: var(--c-1d1d1f); }
+.preset-card-primary .preset-card-header strong { color: var(--c-0071e3); font-size: 15px; }
 
 /* v1.6.14: per-model 計價覆蓋表（Gemini 分頁） */
 .model-pricing-overrides {
@@ -950,17 +982,27 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   gap: 10px;
   align-items: center;
   padding: 10px 12px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
-  background: #fbfbfd;
+  background: var(--c-fbfbfd);
 }
-.model-pricing-label strong { display: block; font-size: 14px; color: #1d1d1f; }
+/* 欄名列：與資料列同一組 grid 欄寬（含左右 padding 與 1px 邊框），欄名對齊各自的輸入框 */
+.model-pricing-head {
+  display: grid;
+  grid-template-columns: 1fr 110px 110px 90px;
+  gap: 10px;
+  padding: 0 13px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-86868b);
+}
+.model-pricing-label strong { display: block; font-size: 14px; color: var(--c-1d1d1f); }
 .model-pricing-label small { display: block; margin-top: 2px; font-size: 12px; }
 .model-pricing-label small.model-id { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .model-pricing-row input[type="number"] {
   height: 32px;
   padding: 4px 8px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 4px;
   font-size: 13px;
 }
@@ -980,9 +1022,9 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   letter-spacing: 0.02em;
-  color: #1d1d1f;
-  background: #fff;
-  border: 1px solid #d2d2d7;
+  color: var(--c-1d1d1f);
+  background: var(--c-ffffff);
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 4px;
   cursor: pointer;
   white-space: nowrap;
@@ -990,20 +1032,20 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   text-overflow: ellipsis;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
-.shortcut-recorder:hover { border-color: #86868b; }
+.shortcut-recorder:hover { border-color: var(--c-86868b); }
 /* 顯示內建預設值（尚未自訂）時降灰,與「已自訂」黑字雙態區分 */
-.shortcut-recorder.is-default { color: #86868b; }
+.shortcut-recorder.is-default { color: var(--c-86868b); }
 /* 錄製中:品牌色 ring(不填色,維持 WYSIWYG 按鈕 active 慣例) */
 .shortcut-recorder.recording {
-  border-color: #0071e3;
+  border-color: var(--c-0071e3);
   box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
-  color: #0071e3;
+  color: var(--c-0071e3);
 }
 /* 驗證被拒:紅框 + 抖動,明顯提示(Safari 按 ⌥／⌘ 等) */
 .shortcut-recorder.invalid {
-  border-color: #ff3b30;
+  border-color: var(--c-ff3b30);
   box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.18);
-  color: #ff3b30;
+  color: var(--c-ff3b30);
   animation: sk-shake 0.32s ease;
 }
 @keyframes sk-shake {
@@ -1017,16 +1059,16 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   padding: 0;
   font-size: 12px;
   line-height: 1;
-  color: #86868b;
-  background: #fff;
-  border: 1px solid #d2d2d7;
+  color: var(--c-86868b);
+  background: var(--c-ffffff);
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 4px;
   cursor: pointer;
   transition: border-color 0.12s ease, color 0.12s ease;
 }
-.shortcut-clear:hover { border-color: #86868b; color: #1d1d1f; }
+.shortcut-clear:hover { border-color: var(--c-86868b); color: var(--c-1d1d1f); }
 .shortcut-clear:disabled { opacity: 0.35; cursor: default; }
-.shortcut-clear:disabled:hover { border-color: #d2d2d7; color: #86868b; }
+.shortcut-clear:disabled:hover { border-color: var(--c-d2d2d7); color: var(--c-86868b); }
 /* 錄製驗證失敗原因。空字串時不撐空間 */
 /* 驗證失敗提示:明顯(amber 底色塊 + ⚠,非僅一行小字)。空字串時不撐空間 */
 #shortcut-hint {
@@ -1035,19 +1077,19 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
-  color: #92400e; /* amber-800,警告語意 */
+  color: var(--c-92400e); /* amber-800,警告語意 */
 }
 #shortcut-hint:not(:empty) {
   padding: 8px 12px;
   border-radius: 6px;
-  background: #fff7ed; /* amber-50 */
-  border: 1px solid #fed7aa; /* amber-200 */
+  background: var(--c-fff7ed); /* amber-50 */
+  border: 1px solid var(--c-fed7aa); /* amber-200 */
 }
 .preset-card label {
   display: block;
   margin-bottom: 8px;
   font-size: 12px;
-  color: #6e6e73;
+  color: var(--c-6e6e73);
 }
 .preset-card label:last-child { margin-bottom: 0; }
 .preset-card input[type="text"],
@@ -1056,9 +1098,9 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
   margin-top: 4px;
   padding: 6px 8px;
   font-size: 13px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
-  background: #fff;
+  background: var(--c-ffffff);
 }
 .preset-card select {
   appearance: auto;
@@ -1075,7 +1117,7 @@ body.runtime-safari .usage-date-label input[type="date"]::-webkit-datetime-edit 
 }
 .dual-demo {
   padding: 12px 14px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 8px;
 }
 .dual-demo-light {
@@ -1143,7 +1185,7 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   cursor: pointer;
 }
 .dual-mark-options input[type="radio"] {
@@ -1167,14 +1209,14 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 }
 .dual-accent-row .accent-label {
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   margin-right: 4px;
 }
 .dual-accent-swatch {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   background: transparent;
   padding: 0;
   cursor: pointer;
@@ -1184,7 +1226,7 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 .dual-accent-swatch:focus { outline: none; }
 .dual-accent-swatch:focus-visible,
 .dual-accent-swatch.is-active {
-  box-shadow: 0 0 0 2px #0071e3;
+  box-shadow: 0 0 0 2px var(--c-0071e3);
 }
 .dual-accent-swatch[data-token="auto"] {
   background:
@@ -1201,13 +1243,13 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 }
 .dual-accent-custom-label {
   font-size: 12px;
-  color: #6e6e73;
+  color: var(--c-6e6e73);
 }
 .dual-accent-custom input[type="color"] {
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
@@ -1220,11 +1262,11 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   font-size: 12px;
   text-transform: uppercase;
   padding: 4px 6px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 4px;
 }
 .dual-accent-custom input[type="text"][aria-invalid="true"] {
-  border-color: #ff3b30;
+  border-color: var(--c-ff3b30);
 }
 
 /* v1.8.41：金額顯示幣值 radio */
@@ -1239,7 +1281,7 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   cursor: pointer;
 }
 .currency-options input[type="radio"] {
@@ -1256,14 +1298,14 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 }
 .floating-size-options > span {
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
 }
 .floating-size-options label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   cursor: pointer;
 }
 .floating-size-options input[type="radio"] {
@@ -1273,7 +1315,7 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 .footer-easter-egg {
   text-align: center;
   font-size: 11px;
-  color: #9CA3AF;
+  color: var(--c-9ca3af);
   margin: 32px 0 24px;
   font-style: italic;
 }
@@ -1292,31 +1334,31 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  background: #fff8e1;
-  border: 1px solid #f5b800;
+  background: var(--c-fff8e1);
+  border: 1px solid var(--c-f5b800);
   border-radius: 8px;
   font-size: 13px;
-  color: #2c2a1f;
+  color: var(--c-2c2a1f);
   text-decoration: none;
   text-align: left;
   cursor: pointer;
   font-family: inherit;
 }
-.update-banner-link:hover { background: #fff3c4; text-decoration: none; }
-.update-banner-link strong { color: #1d1d1f; }
-.update-banner-link > span { color: #6e6e73; }
+.update-banner-link:hover { background: var(--c-fff3c4); text-decoration: none; }
+.update-banner-link strong { color: var(--c-1d1d1f); }
+.update-banner-link > span { color: var(--c-6e6e73); }
 .update-banner-dismiss {
-  background: #f5f5f7;
-  border: 1px solid #d2d2d7;
+  background: var(--c-f5f5f7);
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 5px;
   padding: 4px 10px;
   font-size: 12px;
-  color: #6e6e73;
+  color: var(--c-6e6e73);
   cursor: pointer;
 }
 .update-banner-dismiss:hover {
-  background: #ececef;
-  color: #1d1d1f;
+  background: var(--c-ececef);
+  color: var(--c-1d1d1f);
 }
 /* v1.6.5: 強制覆寫 hidden attribute——display:flex 會 override 掉 user-agent
    [hidden] { display: none }，造成 hidden=true 仍顯示的 bug。 */
@@ -1334,16 +1376,16 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
 /* v1.8.19: 配額 section 進階摺疊區。預設收起，點 summary 展開內容。 */
 .advanced-details {
   margin-top: 12px;
-  border: 1px solid #e5e5ea;
+  border: 1px solid var(--c-e5e5ea);
   border-radius: 6px;
-  background: #fafafa;
+  background: var(--c-fafafa);
 }
 .advanced-details > summary {
   padding: 8px 12px;
   cursor: pointer;
   font-size: 13px;
   font-weight: 500;
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   list-style: none;
 }
 .advanced-details > summary::-webkit-details-marker { display: none; }
@@ -1352,7 +1394,7 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   display: inline-block;
   margin-right: 8px;
   font-size: 10px;
-  color: #86868b;
+  color: var(--c-86868b);
   transition: transform 0.15s;
 }
 .advanced-details[open] > summary::before { transform: rotate(90deg); }
@@ -1378,6 +1420,8 @@ shinkansen-translation[data-sk-accent="custom"][data-sk-mark="dashed"] { text-de
   .usage-summary { grid-template-columns: 1fr 1fr; }
   /* per-model 計價列：固定欄 110+110+90 必溢出 → label 整列 + 三個數字欄一列 */
   .model-pricing-row { grid-template-columns: 1fr 1fr 1fr; }
+  .model-pricing-head { grid-template-columns: 1fr 1fr 1fr; }
+  .model-pricing-head > :first-child { display: none; }
   .model-pricing-label { grid-column: 1 / -1; }
   /* 雙語對照 light / dark 預覽並排太窄 → 直疊 */
   .dual-demo-pair { grid-template-columns: 1fr; }
@@ -1453,7 +1497,7 @@ label.opacity-row small {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #ffffff;
+  background: var(--c-ffffff);
   border-radius: 8px;
   box-shadow: 0 4px 14px rgba(0,0,0,.18);
   padding: 6px 10px;
@@ -1462,11 +1506,21 @@ label.opacity-row small {
   width: 64px;
   height: 6px;
   border-radius: 3px;
-  background: #c7c7cc;
+  background: var(--c-c7c7cc);
 }
 .toast-demo-bar {
   width: 30px;
   height: 4px;
   border-radius: 2px;
-  background: #0071e3;
+  background: var(--c-0071e3);
 }
+
+/* 數字欄不撐滿整列：溫度、段落數、單價這類只有幾位數的欄位撐到 720px 寬，
+   欄寬與內容長度脫節，也讓人誤以為可以填長字串。只限「label 直接包住」的獨立欄位，
+   計價表（.model-pricing-row，grid 定寬）不受影響。窄版（≤480px）維持撐滿方便點按 */
+@media (min-width: 481px) {
+  label > input[type="number"] { max-width: 200px; }
+}
+
+/* 用量紀錄沒有資料時的提示：置中並留白，不貼著表格外框左下角 */
+#usage-empty { margin: 0; padding: 20px 12px; text-align: center; }

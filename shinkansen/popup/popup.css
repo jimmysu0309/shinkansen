@@ -3,17 +3,17 @@
      共用同一寬，所有 locale 內 toggle 自然寬都 ≤ 此值（zh-TW 139px / en 132px 量過）。 */
   --popup-row-control-w: 140px;
 
-  /* issue #57：配色寫死淺色，宣告 light 讓 UA 不要用深色 appearance 畫原生控制項
-     （否則 select 的文字與下拉箭頭會被畫成白色 → 白底白字）。 */
-  color-scheme: light;
+  /* 配色走 lib/theme.css 的色票（淺 / 深兩套），color-scheme 也在該檔宣告為 light dark：
+     UA 依系統外觀畫原生控制項，表單控制項的底色與文字色都明寫色票（issue #57：只鎖底色
+     不鎖文字色會白底白字），兩種外觀下都成對 */
 }
 
 body {
   width: 280px;
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
-  color: #1d1d1f;
-  background: #ffffff;
+  color: var(--c-1d1d1f);
+  background: var(--c-ffffff);
 }
 
 /* 介面語言套用前不顯示內文：HTML 內建的是繁中文字，介面語言存在 storage（非同步讀取），
@@ -31,12 +31,12 @@ header {
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--c-eeeeee);
 }
 
 header h1 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 8px; }
 header h1 .page-title-icon { width: 32px; height: 32px; flex-shrink: 0; }
-.version { font-size: 11px; color: #86868b; text-decoration: none; }
+.version { font-size: 11px; color: var(--c-86868b); text-decoration: none; }
 .version:hover { text-decoration: underline; }
 
 /* 垂直節奏收斂(v1.10.31):瀏覽器 extension popup 有 ~600px 高度上限,全展開
@@ -50,12 +50,12 @@ button.primary {
   font-size: 14px;
   font-weight: 600;
   color: #fff;
-  background: #0071e3;
+  background: var(--c-0071e3);
   border: 0;
   border-radius: 8px;
   cursor: pointer;
 }
-button.primary:hover { background: #0077ed; }
+button.primary:hover { background: var(--c-0077ed); }
 
 button.secondary {
   width: 100%;
@@ -63,13 +63,13 @@ button.secondary {
   margin-top: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: #0071e3;
-  background: #fff;
-  border: 1px solid #0071e3;
+  color: var(--c-0071e3);
+  background: var(--c-ffffff);
+  border: 1px solid var(--c-0071e3);
   border-radius: 8px;
   cursor: pointer;
 }
-button.secondary:hover { background: #f0f4ff; }
+button.secondary:hover { background: var(--c-f0f4ff); }
 
 /* 編輯譯文 / 送到 Instapaper 同排：兩顆各佔一列時，繁中 YouTube 頁最壞情況會超過瀏覽器
    ~600px 上限（popup-height-cap.spec.js）。margin-top 由按鈕自己帶，兩顆都隱藏時整排高度 0 */
@@ -81,7 +81,7 @@ button.secondary:hover { background: #f0f4ff; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 9px;
+  margin-top: 8px; /* 開關（18px 高）比原本的核取方塊高，列距收 1px 維持 YouTube 頁全展開 ≤ 590px */
   font-size: 13px;
 }
 /* v1.6.23：同 .update-dot / .update-banner 的 hidden 覆寫修法——
@@ -91,19 +91,65 @@ button.secondary:hover { background: #f0f4ff; }
 
 .row select {
   padding: 4px 8px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   font-size: 12px;
-  background: #fff;
+  background: var(--c-ffffff);
   /* issue #57：背景鎖淺色就要連文字色一起鎖（第二層保險，同 options.css） */
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
   width: var(--popup-row-control-w);
 }
+
+/* 設定列的開關：Apple 平台的設定列慣例是開關（switch）不是核取方塊——開關表示「立即生效
+   的狀態」，核取方塊表示「表單裡待送出的選項」。這裡每一列都是切了就生效。
+   仍是 <input type="checkbox" role="switch">，鍵盤 / 螢幕閱讀器 / 既有 JS 都不變。
+   選擇器要比 lib/native-controls.css 的 body.runtime-ios input[type="checkbox"] 重
+   （該檔較晚載入），否則 iOS build 會被蓋回自繪核取方塊 */
+body main .row input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border: 0;
+  border-radius: 9px;
+  background: var(--c-d2d2d7) none;
+  cursor: pointer;
+  transition: background-color .18s ease;
+  vertical-align: middle;
+}
+body main .row input[type="checkbox"]::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff; /* 圓鈕在淺色 / 深色外觀都是白色，不走色票（色票的白在深色下會變成深灰） */
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: transform .18s ease;
+}
+body main .row input[type="checkbox"]:checked { background: var(--c-0071e3) none; border: 0; }
+body main .row input[type="checkbox"]:checked::after { transform: translateX(12px); }
+body main .row input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
+body main .row input[type="checkbox"]:focus-visible {
+  outline: 2px solid rgba(0, 113, 227, .5);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  body main .row input[type="checkbox"],
+  body main .row input[type="checkbox"]::after { transition: none; }
+}
+/* 長標籤（德文等）折行時與開關保持距離 */
+.row > label { padding-right: 12px; }
 
 .status {
   margin-top: 8px;
   font-size: 12px;
-  color: #86868b;
+  color: var(--c-86868b);
   min-height: 16px;
 }
 /* 就緒（沒有訊息）時收起整列，有進度 / 錯誤 / 提示文字才出現 */
@@ -123,9 +169,13 @@ footer {
      會讓「Settings」擠左、長 label 擠中右,視覺不平衡。改 flex: 1 1 0 + text-align: center
      讓三欄等寬,wrap 也固定欄內置中。 */
   padding: 10px 16px;
-  border-top: 1px solid #eee;
-  background: #fafafa;
-  gap: 8px;
+  border-top: 1px solid var(--c-eeeeee);
+  background: var(--c-fafafa);
+  gap: 6px 8px;
+  /* 兩顆連結平分第一列，快速鍵提示獨佔第二列：提示擠在三等寬欄的第三欄時，
+     繁中折 2 行、德文折 4 行（83px 欄寬），灰色小字被拆碎難讀。獨佔一列後
+     八語都是單行或最多兩行，footer 高度不比原本高 */
+  flex-wrap: wrap;
 }
 
 footer > * {
@@ -133,6 +183,8 @@ footer > * {
   text-align: center;
   min-width: 0; /* 允許長 label 在欄內 wrap,不撐爆 grid */
 }
+footer > .hint { flex: 1 1 100%; }
+footer > .hint:empty { display: none; }
 
 /* iOS popup 放大（sim 實測收斂結果，SPEC-PRIVATE §26.7）。
    平台屬性 → 只在真觸控裝置（body.runtime-ios-touch，popup.js 依
@@ -195,6 +247,12 @@ body.runtime-ios-touch .display-mode-row { margin-top: 4px; }
 body.runtime-ios-touch .cache-row { margin-top: 4px; padding-top: 4px; }
 body.runtime-ios-touch .status { margin-top: 3px; }
 body.runtime-ios-touch footer { padding-top: 3px; padding-bottom: 3px; }
+/* 觸控版 footer 維持三等寬欄單列：提示獨佔第二列會讓已翻譯狀態超出 iPhone sheet 的
+   開啟高度（popup-ios-touch-height.spec.js 上限 450px），桌面版才用兩列排法 */
+body.runtime-ios-touch footer { flex-wrap: nowrap; }
+body.runtime-ios-touch footer > .hint { flex: 1 1 0; }
+/* 提示在窄欄內折行時兩行等長，不留單字落在第二行 */
+body.runtime-ios-touch footer > .hint { text-wrap: balance; }
 
 /* iPad 字體放大（SPEC-PRIVATE §26.10）：大 iPad（12.9"）跟 iPad mini 共用同一個
    popover 尺寸（都 ~420pt），但大螢幕檢視距離較遠 → 字看起來偏小。zoom 是整體
@@ -219,13 +277,13 @@ body.runtime-ios-touch .hint { font-size: calc(11px * var(--sk-fz, 1)); }
 button.link {
   background: none;
   border: 0;
-  color: #0071e3;
+  color: var(--c-0071e3);
   font-size: 12px;
   cursor: pointer;
   padding: 0;
 }
 
-.hint { font-size: 11px; color: #86868b; }
+.hint { font-size: 11px; color: var(--c-86868b); }
 
 /* v1.5.0: 顯示模式切換 */
 .display-mode-row {
@@ -236,13 +294,13 @@ button.link {
   font-size: 13px;
 }
 .display-mode-label {
-  color: #1d1d1f;
+  color: var(--c-1d1d1f);
 }
 .display-mode-toggle {
   display: flex;
   box-sizing: border-box;
   width: var(--popup-row-control-w);
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--c-d2d2d7);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -254,20 +312,20 @@ button.link {
   min-width: min-content; /* 不可斷的單字不被壓到比自己窄；較長的那顆改折行讓位 */
   padding: 4px 4px; /* 6px 時德文兩顆的最小寬度合計 142.7px，超出外框內寬 138px */
   font-size: 12px;
-  background: #fff;
-  color: #1d1d1f;
+  background: var(--c-ffffff);
+  color: var(--c-1d1d1f);
   border: 0;
   cursor: pointer;
 }
 .mode-btn + .mode-btn {
-  border-left: 1px solid #d2d2d7;
+  border-left: 1px solid var(--c-d2d2d7);
 }
 .mode-btn[aria-checked="true"] {
-  background: #0071e3;
+  background: var(--c-0071e3);
   color: #fff;
 }
 .mode-btn:hover:not([aria-checked="true"]) {
-  background: #f0f4ff;
+  background: var(--c-f0f4ff);
 }
 
 .cache-row {
@@ -276,10 +334,10 @@ button.link {
   justify-content: space-between;
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--c-f0f0f0);
   font-size: 12px;
 }
-.cache-info { color: #86868b; font-size: 11px; }
+.cache-info { color: var(--c-86868b); font-size: 11px; }
 button.link.small { font-size: 12px; }
 button.link.small:hover { text-decoration: underline; }
 
@@ -291,7 +349,7 @@ button.link.small:hover { text-decoration: underline; }
   align-items: center;
   gap: 6px;
   font-size: 11px;
-  color: #86868b;
+  color: var(--c-86868b);
   /* v2.0.71:確認列(「確定清除？／歸零？」+ 是/否)不可換行——flex 擠壓時 CJK
      短語會被拆成直式(iOS 觸控版字級放大時實測)。空間不足由 .cache-info 截斷讓位 */
   white-space: nowrap;
@@ -304,7 +362,7 @@ button.link.small:hover { text-decoration: underline; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.clear-cache-danger { color: #ff3b30; font-weight: 600; }
+.clear-cache-danger { color: var(--c-ff3b30); font-weight: 600; }
 
 /* v1.6.1: 更新提示 */
 .update-dot {
@@ -312,7 +370,7 @@ button.link.small:hover { text-decoration: underline; }
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ff3b30;
+  background: var(--c-ff3b30);
   margin-left: 6px;
   vertical-align: super;
   font-size: 0;
@@ -328,20 +386,20 @@ button.link.small:hover { text-decoration: underline; }
   gap: 8px;
   padding: 8px 12px;
   margin-bottom: 8px;
-  background: #fff8e1;
-  border: 1px solid #f5b800;
+  background: var(--c-fff8e1);
+  border: 1px solid var(--c-f5b800);
   border-radius: 6px;
   font-size: 12px;
-  color: #2c2a1f;
+  color: var(--c-2c2a1f);
   text-decoration: none;
   width: 100%;
   text-align: left;
   cursor: pointer;
   font-family: inherit;
 }
-.update-banner:hover { background: #fff3c4; }
-.update-banner strong { color: #1d1d1f; }
-.update-banner span { color: #6e6e73; }
+.update-banner:hover { background: var(--c-fff3c4); }
+.update-banner strong { color: var(--c-1d1d1f); }
+.update-banner span { color: var(--c-6e6e73); }
 /* v1.6.5: 強制覆寫 hidden attribute——上方 display:flex 會 override 掉 user-agent
    stylesheet 的 [hidden] { display: none }，造成 hidden=true 仍顯示的 bug。 */
 .update-banner[hidden] { display: none !important; }
@@ -352,21 +410,24 @@ button.link.small:hover { text-decoration: underline; }
   display: flex;
   align-items: stretch;
   margin-bottom: 8px;
-  background: #0071e3;
-  border-radius: 6px;
+  /* 淡藍底 + 藍字：宣傳訊息的視覺權重必須低於下方主要按鈕（實心藍只留給「翻譯本頁」），
+     否則兩條實心藍疊在一起，主要動作不突出 */
+  background: var(--c-eef5fe);
+  border: 1px solid var(--c-cfe2fb);
+  border-radius: 8px;
   overflow: hidden;
 }
-.ios-promo-banner:hover { background: #005bb5; }
+.ios-promo-banner:hover { background: var(--c-e3effd); }
 /* display: flex 會 override user-agent 的 [hidden] { display: none }(同 .update-banner 的坑) */
 .ios-promo-banner[hidden] { display: none !important; }
 .ios-promo-link {
   flex: 1;
   display: flex;
   align-items: center;
-  padding: 9px 4px 9px 12px;
-  color: #fff;
-  font-size: 12.5px;
-  font-weight: 600;
+  padding: 7px 4px 7px 10px;
+  color: var(--c-0062c4);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1.35;
   text-decoration: none;
 }
@@ -374,8 +435,8 @@ button.link.small:hover { text-decoration: underline; }
   flex-shrink: 0;
   border: none;
   background: transparent;
-  color: #fff;
-  opacity: .75;
+  color: var(--c-0062c4);
+  opacity: .6;
   font-size: 16px;
   line-height: 1;
   padding: 0 10px;
@@ -389,16 +450,16 @@ button.link.small:hover { text-decoration: underline; }
   gap: 4px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  background: #ecfdf3;
-  border: 1px solid #b6efc9;
+  background: var(--c-ecfdf3);
+  border: 1px solid var(--c-b6efc9);
   border-radius: 6px;
   font-size: 12px;
-  color: #1d3a26;
+  color: var(--c-1d3a26);
 }
-.welcome-banner strong { color: #117a3e; font-size: 13px; }
+.welcome-banner strong { color: var(--c-117a3e); font-size: 13px; }
 .welcome-banner-subtitle {
   margin: 2px 0 0;
-  color: #1d3a26;
+  color: var(--c-1d3a26);
   font-size: 11px;
 }
 .welcome-bullets {
@@ -408,20 +469,20 @@ button.link.small:hover { text-decoration: underline; }
   flex-direction: column;
   gap: 2px;
 }
-.welcome-bullets li { color: #2c2a1f; line-height: 1.4; }
-.welcome-bullets strong { color: #1d1d1f; font-size: inherit; }
+.welcome-bullets li { color: var(--c-2c2a1f); line-height: 1.4; }
+.welcome-bullets strong { color: var(--c-1d1d1f); font-size: inherit; }
 .welcome-banner-dismiss {
   align-self: flex-end;
   margin-top: 4px;
-  background: #fff;
-  border: 1px solid #b6efc9;
+  background: var(--c-ffffff);
+  border: 1px solid var(--c-b6efc9);
   border-radius: 5px;
   padding: 4px 12px;
   font-size: 12px;
-  color: #117a3e;
+  color: var(--c-117a3e);
   font-family: inherit;
   cursor: pointer;
 }
-.welcome-banner-dismiss:hover { background: #f0fdf4; }
+.welcome-banner-dismiss:hover { background: var(--c-f0fdf4); }
 /* v1.6.5: 同 .update-banner 的 hidden 覆寫修法 */
 .welcome-banner[hidden] { display: none !important; }

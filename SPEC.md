@@ -69,7 +69,7 @@ Shinkansen 是一款瀏覽器擴充功能（Chrome / Firefox / Safari），將�
 
 ### 2.3 明確不做
 
-不按修飾鍵的純滑鼠懸停即彈出譯文（按住修飾鍵的懸停翻譯已支援，見 §10.2.5）、原文樣式客製、輸入框翻譯、劃詞翻譯、DeepL / Yandex 等第三方付費翻譯服務、影片字幕（YouTube / Google Drive / X 除外，已支援）、延遲載入、淺色/深色主題切換。
+不按修飾鍵的純滑鼠懸停即彈出譯文（按住修飾鍵的懸停翻譯已支援，見 §10.2.5）、原文樣式客製、輸入框翻譯、劃詞翻譯、DeepL / Yandex 等第三方付費翻譯服務、影片字幕（YouTube / Google Drive / X 除外，已支援）、延遲載入、手動切換淺色 / 深色主題（介面固定跟著系統外觀，不提供切換開關）。
 
 > 備註：v1.4.0 起已加入 Google Translate 非官方免費端點（Opt+D，不需 API Key），同時保留 Gemini（Opt+S）。Google 官方 Cloud Translation v2 API（付費）不在支援範圍內。
 
@@ -378,6 +378,7 @@ shinkansen/
 │   ├── distribution-cs.js    # 同上的 content script 版（與 distribution.js 同步）
 │   ├── edit-link-repair.js   # contenteditable 連結邊界補位（編輯模式共用）
 │   ├── edit-find-replace.js  # 編輯譯文的搜尋取代（網頁編輯模式 / 文件翻譯編輯頁 / EPUB 預覽共用）
+│   ├── theme.css             # 工具列圖示選單 / 設定頁 / 文件翻譯頁共用的色票（淺色 + 深色），跟著系統外觀切換
 │   ├── native-controls.css   # iOS 版工具列圖示選單 / 設定頁 / 文件翻譯頁的核取方塊、單選鈕、滑桿淺色樣式
 │   ├── update-check.js       # 版本更新檢查
 │   ├── release-highlights.js # 近期重大更新 key 清單（單一資料源）
@@ -662,7 +663,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 
 ### 11.1 容器
 
-`position: fixed` 最上層，Shadow DOM 隔離，寬度依內容自動調整（180–320px）、白底圓角陰影。位置四選項（預設 `bottom-right`），設定頁可調。預設透明度 70%。
+`position: fixed` 最上層，Shadow DOM 隔離，寬度依內容自動調整（180–320px）、白底圓角陰影。位置四選項（預設 `bottom-right`），設定頁可調。預設透明度 70%。距離視窗邊緣 24px，另加上裝置安全區（瀏海、動態島、home indicator）的位移。系統開啟「減少動態效果」時進度條不播來回滑動與閃爍。通知與懸浮按鈕重疊時（兩者預設都在右下角），通知往畫面內側平移到按鈕旁邊。通知與懸浮按鈕選單跟著系統的淺色 / 深色外觀。
 
 ### 11.2 狀態
 
@@ -704,7 +705,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 - Header：icon 圖檔 + 名稱「Shinkansen」+ 版本號（動態讀取，連結至更新紀錄頁）+ 更新提示 dot
 - 升級歡迎 banner 與更新提示 banner（minor/major 進版觸發）
 - iOS／iPadOS 版上架提示 banner（點擊前往 App Store，按 × 後不再顯示；iOS 版不顯示）
-- 主按鈕：「翻譯本頁」/「顯示原文」
+- 主按鈕：「翻譯本頁」/「顯示原文」；主按鈕對應的那組預設使用 Gemini 且尚未設定 API Key 時改為「設定 API Key」，點了直接開設定頁（頁面已有譯文時仍是「顯示原文」）
 - 次要按鈕列：「編輯譯文」與「送到 Instapaper」（啟用時，§3.11）同排；只有一顆時撐滿整排
 - 顯示模式 segmented control（單語覆蓋 / 雙語對照，§4.1）
 - 「翻譯成」目標語言 picker（§3.9）
@@ -716,6 +717,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
   - 只改文字、不動 inline 標記：命中在連結或粗斜體內時，新字留在同一個標記內
   - 「復原」逐步還原：每次個別取代算一步，「全部取代」整批算一步。網頁編輯模式的「復原」同時涵蓋直接打字 / 貼上的修改（同一段落連續編輯算一步），依操作的相反順序還原；文件翻譯編輯頁與預覽的「復原」只還原搜尋取代造成的改動
   - 命中標示需要瀏覽器支援 CSS Custom Highlight API；不支援時沒有底色標示，搜尋、導覽與取代照常運作
+- 以下各列 toggle 皆為開關（switch）樣式，切換立即生效
 - 白名單自動翻譯 toggle
 - 簡繁自動互轉 toggle（target 為中文變體時顯示，§3.12）
 - 術語表一致化 toggle
@@ -726,7 +728,7 @@ iOS Safari 背景 event page 掛起的續命處理（長批次翻譯期間保持
 - 快取統計 + 清除快取按鈕
 - 累計費用 / token 顯示 +「清除」按鈕（只重設顯示基準點，不刪用量紀錄）
 - 狀態列：沒有訊息時不顯示，有進度、結果或錯誤訊息才出現（未設 Gemini API Key 且有 preset 用 Gemini 時顯示提示，該列可點，點了直接開設定頁）
-- Footer：設定按鈕 +「翻譯文件」按鈕（§17）+ 快速鍵提示（動態讀取）
+- Footer：設定按鈕 +「翻譯文件」按鈕（§17）同列，快速鍵提示（動態讀取）獨佔下一列不折行；iOS 觸控版三者同列
 
 ### 13.2 版本顯示
 

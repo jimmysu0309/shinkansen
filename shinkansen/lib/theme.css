@@ -1,0 +1,189 @@
+/* theme.css — 擴充功能頁面（工具列圖示選單 / 設定頁 / 文件翻譯設定）的色票，淺色 + 深色
+ *
+ * 命名：--c-<淺色值的 hex>。各頁 CSS 寫 var(--c-1d1d1f) 而不是 #1d1d1f，深色模式由本檔
+ * 下半段的 @media (prefers-color-scheme: dark) 統一換值——淺 / 深對照只在這一個檔案維護。
+ * 新增顏色：兩段各加一行（淺色值 = 名稱本身，深色值自己挑），再在頁面 CSS 用 var()。
+ *
+ * 不經過色票、維持寫死的顏色（刻意）：
+ *   - 強調色底上的白字（color: #fff）——深淺模式都要白
+ *   - 深色底的提示框背景
+ *   - 設定頁「雙語對照視覺標記」的亮 / 暗預覽框——示範的是「網頁」的亮暗，不是介面主題
+ *   - 陰影 rgba()
+ *
+ * 載入頁：popup/popup.html、options/options.html、translate-doc/settings.html、translate-doc/index.html
+ *（四頁都載入 lib/native-controls.css，該檔的顏色來自這裡；translate-doc/index.html 自己的版面
+ *   另用 index.css 的 :root 變數，深色值在該檔）。新增載入 native-controls.css 的頁面要一起載入本檔
+ */
+:root {
+  color-scheme: light dark;
+  /* 整頁底色（卡片外）：深色模式下要比卡片（--c-ffffff）更暗，與其他 #f5f5f7 用途分開 */
+  --sk-page-bg: #f5f5f7;
+  --c-0071e3: #0071e3;
+  --c-1d1d1f: #1d1d1f;
+  --c-86868b: #86868b;
+  --c-d2d2d7: #d2d2d7;
+  --c-ffffff: #ffffff;
+  --c-f5f5f7: #f5f5f7;
+  --c-ff3b30: #ff3b30;
+  --c-eeeeee: #eeeeee;
+  --c-6e6e73: #6e6e73;
+  --c-e5e5ea: #e5e5ea;
+  --c-117a3e: #117a3e;
+  --c-2c2a1f: #2c2a1f;
+  --c-855900: #855900;
+  --c-b6efc9: #b6efc9;
+  --c-ececef: #ececef;
+  --c-f0f0f2: #f0f0f2;
+  --c-f0f7ff: #f0f7ff;
+  --c-fafafa: #fafafa;
+  --c-fff5f5: #fff5f5;
+  --c-0062c4: #0062c4;
+  --c-00695c: #00695c;
+  --c-0077ed: #0077ed;
+  --c-1565c0: #1565c0;
+  --c-1d3a26: #1d3a26;
+  --c-b0b0b5: #b0b0b5;
+  --c-c62828: #c62828;
+  --c-c7c7cc: #c7c7cc;
+  --c-e0e0e5: #e0e0e5;
+  --c-e3f2fd: #e3f2fd;
+  --c-e65100: #e65100;
+  --c-ecfdf3: #ecfdf3;
+  --c-f0f4ff: #f0f4ff;
+  --c-f5b800: #f5b800;
+  --c-f5d987: #f5d987;
+  --c-fbfbfd: #fbfbfd;
+  --c-fff3c4: #fff3c4;
+  --c-fff8e1: #fff8e1;
+  --c-fff8eb: #fff8eb;
+  --c-fffde7: #fffde7;
+  --c-005bb5: #005bb5;
+  --c-283593: #283593;
+  --c-2e7d32: #2e7d32;
+  --c-333333: #333333;
+  --c-34c759: #34c759;
+  --c-4527a0: #4527a0;
+  --c-455a64: #455a64;
+  --c-555555: #555555;
+  --c-616161: #616161;
+  --c-6a1b9a: #6a1b9a;
+  --c-92400e: #92400e;
+  --c-9ca3af: #9ca3af;
+  --c-ad1457: #ad1457;
+  --c-c1312b: #c1312b;
+  --c-cfe2fb: #cfe2fb;
+  --c-e0f2f1: #e0f2f1;
+  --c-e0f7fa: #e0f7fa;
+  --c-e3effd: #e3effd;
+  --c-e8eaf6: #e8eaf6;
+  --c-e8f5e9: #e8f5e9;
+  --c-eceff1: #eceff1;
+  --c-ede7f6: #ede7f6;
+  --c-eef5fe: #eef5fe;
+  --c-f0c27a: #f0c27a;
+  --c-f0f0f0: #f0f0f0;
+  --c-f0f6ff: #f0f6ff;
+  --c-f0fdf4: #f0fdf4;
+  --c-f2f2f7: #f2f2f7;
+  --c-f3e5f5: #f3e5f5;
+  --c-f57f17: #f57f17;
+  --c-f5c1bd: #f5c1bd;
+  --c-f5f5f5: #f5f5f5;
+  --c-f9f9fb: #f9f9fb;
+  --c-fce4ec: #fce4ec;
+  --c-fed7aa: #fed7aa;
+  --c-ff9500: #ff9500;
+  --c-ffebee: #ffebee;
+  --c-fff1f0: #fff1f0;
+  --c-fff3a0: #fff3a0;
+  --c-fff3e0: #fff3e0;
+  --c-fff4e5: #fff4e5;
+  --c-fff7ed: #fff7ed;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sk-page-bg: #000000;
+    --c-0071e3: #0a84ff;
+    --c-1d1d1f: #f5f5f7;
+    --c-86868b: #929294;
+    --c-d2d2d7: #4d4d51;
+    --c-ffffff: #1c1c1e;
+    --c-f5f5f7: #26262b;
+    --c-ff3b30: #ff453a;
+    --c-eeeeee: #343434;
+    --c-6e6e73: #a8a8aa;
+    --c-e5e5ea: #3a3a40;
+    --c-117a3e: #87e8b1;
+    --c-2c2a1f: #eeedea;
+    --c-855900: #f8cd77;
+    --c-b6efc9: #33854e;
+    --c-ececef: #323237;
+    --c-f0f0f2: #2e2e31;
+    --c-f0f7ff: #13253a;
+    --c-fafafa: #232323;
+    --c-fff5f5: #351212;
+    --c-0062c4: #6cb6ff;
+    --c-00695c: #77f8e8;
+    --c-0077ed: #339dff;
+    --c-1565c0: #84b4eb;
+    --c-1d3a26: #a2cdaf;
+    --c-b0b0b5: #6c6c6f;
+    --c-c62828: #d52e2e;
+    --c-c7c7cc: #57575b;
+    --c-e0e0e5: #404045;
+    --c-e3f2fd: #1d2e3a;
+    --c-e65100: #fa5800;
+    --c-ecfdf3: #1c3526;
+    --c-f0f4ff: #131e3a;
+    --c-f5b800: #ffc20a;
+    --c-f5d987: #927625;
+    --c-fbfbfd: #1b1b26;
+    --c-fff3c4: #4a4221;
+    --c-fff8e1: #3c341b;
+    --c-fff8eb: #372d19;
+    --c-fffde7: #39371a;
+    --c-005bb5: #0a70d8;
+    --c-283593: #939cdc;
+    --c-2e7d32: #9ad59d;
+    --c-333333: #e0e0e0;
+    --c-34c759: #30d158;
+    --c-4527a0: #a491df;
+    --c-455a64: #acbcc3;
+    --c-555555: #c1c1c1;
+    --c-616161: #b7b7b7;
+    --c-6a1b9a: #c38be5;
+    --c-92400e: #edab83;
+    --c-9ca3af: #555a63;
+    --c-ad1457: #eb85b1;
+    --c-c1312b: #d13630;
+    --c-cfe2fb: #233144;
+    --c-e0f2f1: #293837;
+    --c-e0f7fa: #21373a;
+    --c-e3effd: #1d2b3a;
+    --c-e8eaf6: #272b3d;
+    --c-e8f5e9: #293d2b;
+    --c-eceff1: #2f3437;
+    --c-ede7f6: #31283f;
+    --c-eef5fe: #1a2635;
+    --c-f0c27a: #8f6729;
+    --c-f0f0f0: #313131;
+    --c-f0f6ff: #13233a;
+    --c-f0fdf4: #193722;
+    --c-f2f2f7: #262630;
+    --c-f3e5f5: #342635;
+    --c-f57f17: #f68a2b;
+    --c-f5c1bd: #4c2d2b;
+    --c-f5f5f5: #2a2a2a;
+    --c-f9f9fb: #202027;
+    --c-fce4ec: #391e27;
+    --c-fed7aa: #9b601d;
+    --c-ff9500: #ff9f0a;
+    --c-ffebee: #37191d;
+    --c-fff1f0: #3a1613;
+    --c-fff3a0: #9c8c1c;
+    --c-fff3e0: #3d301b;
+    --c-fff4e5: #3a2d1a;
+    --c-fff7ed: #362918;
+  }
+}

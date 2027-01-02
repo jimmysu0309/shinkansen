@@ -159,6 +159,19 @@ async function refreshCacheInfo() {
 // 頂層 frame 目前是否在編輯譯文模式（GET_STATE / TOGGLE_EDIT_MODE 的回應更新）
 let _editing = false;
 
+// 主要按鈕對應的那組預設要用 Gemini、但還沒設 API Key：按了也翻不了，主要按鈕直接
+// 變成「設定 API Key」入口（頁面已有譯文時仍維持「顯示原文」，還原不需要 Key）
+let _needsApiKeyForButton = false;
+function setIdleTranslateButton(btn) {
+  if (_needsApiKeyForButton) {
+    btn.textContent = t('popup.action.setupApiKey');
+    btn.dataset.mode = 'setup';
+  } else {
+    btn.textContent = t('popup.action.translate');
+    btn.dataset.mode = 'translate';
+  }
+}
+
 async function refreshTranslateButton() {
   // 詢問 content script 目前是否已翻譯，動態切換按鈕標籤
   const btn = $('translate-btn');
@@ -174,8 +187,7 @@ async function refreshTranslateButton() {
       btn.textContent = t('popup.action.restore');
       btn.dataset.mode = 'restore';
     } else {
-      btn.textContent = t('popup.action.translate');
-      btn.dataset.mode = 'translate';
+      setIdleTranslateButton(btn);
     }
     // v1.0.3: 有譯文時顯示編輯按鈕
     if (resp?.translated || resp?.injected) {
@@ -188,8 +200,7 @@ async function refreshTranslateButton() {
   } catch {
     // 頁面尚未注入 content script (例如 chrome:// 頁、剛 reload extension)
     // 維持預設「翻譯本頁」即可
-    btn.textContent = t('popup.action.translate');
-    btn.dataset.mode = 'translate';
+    setIdleTranslateButton(btn);
     editBtn.hidden = true;
   }
 }
@@ -433,9 +444,18 @@ async function init() {
   statusEl.onclick = null;
   if (!apiKey && presetsRequireGemini(translatePresets)) {
     statusEl.textContent = t('popup.status.noApiKey');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
     statusEl.classList.add('status-cta');
     statusEl.onclick = () => $('options-btn').click();
+  }
+  {
+    // 只看主要按鈕實際對應的那組預設：它若是 Google 翻譯 / 自訂模型，沒 Gemini Key 也能翻
+    const { popupButtonSlot } = await browser.storage.sync.get('popupButtonSlot');
+    const btnSlot = pickPopupSlot(popupButtonSlot);
+    const presets = (Array.isArray(translatePresets) && translatePresets.length > 0)
+      ? translatePresets : DEFAULT_SETTINGS.translatePresets;
+    const btnPreset = presets.find((p) => p && p.slot === btnSlot);
+    _needsApiKeyForButton = !apiKey && (!btnPreset || btnPreset.engine === 'gemini');
   }
 
   // 靜態設定都就位了：動態欄位（快取 / 用量 / 翻譯按鈕狀態）立刻開始查，不等下面的
@@ -496,6 +516,7 @@ $('translate-btn').addEventListener('click', async () => {
   // content.js 解讀為 abort/restore（toggle 行為）
   const btn = $('translate-btn');
   if (btn.disabled) return;
+  if (btn.dataset.mode === 'setup') { $('options-btn').click(); return; }
   btn.disabled = true;
   // 批次 8 D9:tabs.query 移進 try——query reject(權限 / 內部頁異常)時原本落在
   // try 區塊外,btn.disabled 永遠不會復原,按鈕永久鎖死
@@ -512,7 +533,7 @@ $('translate-btn').addEventListener('click', async () => {
     closePopup();
   } catch (err) {
     statusEl.textContent = t('popup.status.cannotRun');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
     btn.disabled = false;
   }
 });
@@ -610,7 +631,7 @@ $('yt-subtitle-toggle').addEventListener('change', async (e) => {
     }
   } catch (err) {
     statusEl.textContent = t('popup.status.subtitleToggleFailed');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   }
 });
 
@@ -630,7 +651,7 @@ async function _setTabSubtitleFromToggle(e) {
     }
   } catch (err) {
     statusEl.textContent = t('popup.status.subtitleToggleFailed');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   }
 }
 $('drive-subtitle-toggle').addEventListener('change', _setTabSubtitleFromToggle);
@@ -648,7 +669,7 @@ $('yt-caption-size').addEventListener('change', async (e) => {
     });
   } catch (err) {
     statusEl.textContent = t('popup.status.captionSizeFailed');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   }
 });
 
@@ -682,7 +703,7 @@ function instapaperErrText(error) {
 $('send-to-instapaper-btn').addEventListener('click', async () => {
   const btn = $('send-to-instapaper-btn');
   btn.disabled = true;
-  statusEl.style.color = '#86868b';
+  statusEl.style.color = 'var(--c-86868b)';
   statusEl.textContent = t('instapaper.sending');
   try {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -709,14 +730,14 @@ $('send-to-instapaper-btn').addEventListener('click', async () => {
     const r = await saveToInstapaper({ token: instapaperToken, tokenSecret: instapaperTokenSecret, payload });
     if (r.ok) {
       statusEl.textContent = t('instapaper.sent');
-      statusEl.style.color = '#34c759';
+      statusEl.style.color = 'var(--c-34c759)';
     } else {
       statusEl.textContent = instapaperErrText(r.error);
-      statusEl.style.color = '#ff3b30';
+      statusEl.style.color = 'var(--c-ff3b30)';
     }
   } catch (_) {
     statusEl.textContent = t('instapaper.failed');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   } finally {
     btn.disabled = false;
   }
@@ -755,11 +776,11 @@ $('edit-btn').addEventListener('click', async () => {
       statusEl.textContent = resp.editing
         ? t('popup.status.editMode', { count: resp.elements })
         : t('popup.status.editEnded');
-      statusEl.style.color = resp.editing ? '#0071e3' : '#86868b';
+      statusEl.style.color = resp.editing ? 'var(--c-0071e3)' : 'var(--c-86868b)';
     }
   } catch {
     statusEl.textContent = t('popup.status.editFailed');
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   }
 });
 
@@ -781,11 +802,11 @@ $('clear-cache-yes').addEventListener('click', async () => {
   const resp = await browser.runtime.sendMessage({ type: 'CLEAR_CACHE' });
   if (resp?.ok) {
     statusEl.textContent = t('popup.status.cacheCleared', { count: resp.removed });
-    statusEl.style.color = '#34c759';
+    statusEl.style.color = 'var(--c-34c759)';
     refreshCacheInfo();
   } else {
     statusEl.textContent = t('popup.status.cacheClearFailed', { error: resp?.error || t('common.errorUnknown') });
-    statusEl.style.color = '#ff3b30';
+    statusEl.style.color = 'var(--c-ff3b30)';
   }
 });
 

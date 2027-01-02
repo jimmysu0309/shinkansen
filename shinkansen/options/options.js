@@ -1031,7 +1031,7 @@ function updateYtPromptCostHint() {
     `<span style="display:inline-block; margin-left: 12px;">${_t('options.gemini.cost.estimateForbidden.html', {
       count: fbCount, tok: fbTok, usd: fmtUSD(fbTok), usdCache: fmtUSD(fbTok, cachedRate),
     })}</span><br>` +
-    `<span style="font-size: 11px; color: #999;">${_t('options.gemini.cost.estimateFooter.html', { pct: cachedPct })}</span>`;
+    `<span style="font-size: 11px; color: var(--c-86868b);">${_t('options.gemini.cost.estimateFooter.html', { pct: cachedPct })}</span>`;
 }
 
 // 數值欄位存檔值：解析後依 input 的 min / max 夾住。瀏覽器的 min / max 只影響上下鍵與表單驗證，
@@ -3051,6 +3051,16 @@ function renderChart(data) {
   const totalTokens = tokenData.reduce((s, v) => s + v, 0);
   const totalCostUSD = data.reduce((s, d) => s + (d.billedCostUSD || 0), 0);
 
+  // 圖表畫在 canvas 上、吃不到 CSS 變數：建圖當下讀 lib/theme.css 的色票（淺 / 深跟著系統外觀）。
+  // 系統外觀在頁面開著時切換，下一次重畫（切日期 / 篩選 / 重新載入）才會換色
+  const themeColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const chartText = themeColor('--c-86868b') || '#86868b';
+  const chartGrid = themeColor('--c-e5e5ea') || '#e5e5ea';
+  const chartBlue = themeColor('--c-0071e3') || '#0071e3';
+  const chartGreen = themeColor('--c-34c759') || '#34c759';
+  Chart.defaults.color = chartText;
+  Chart.defaults.borderColor = chartGrid;
+
   usageChart = new Chart(ctx, {
     type: 'line',
     data: {
@@ -3059,7 +3069,7 @@ function renderChart(data) {
         {
           label: 'Tokens',
           data: tokenData,
-          borderColor: '#0071e3',
+          borderColor: chartBlue,
           backgroundColor: 'rgba(0, 113, 227, 0.08)',
           fill: true,
           tension: 0.3,
@@ -3070,7 +3080,7 @@ function renderChart(data) {
         {
           label: costLabel,
           data: costData,
-          borderColor: '#34c759',
+          borderColor: chartGreen,
           backgroundColor: 'rgba(52, 199, 89, 0.08)',
           fill: true,
           tension: 0.3,
@@ -3113,7 +3123,7 @@ function renderChart(data) {
           }),
           align: 'end',
           font: { size: 11, weight: 'normal' },
-          color: '#86868b',
+          color: chartText,
           padding: { bottom: 8 },
         },
       },
@@ -3142,9 +3152,11 @@ function renderChart(data) {
           beginAtZero: true,
           ticks: {
             font: { size: 10 },
+            // 刻度只取整數：沒有資料時軸範圍是 0〜1，否則會切出 0.1、0.2… 的小數刻度
+            precision: 0,
             callback: (v) => formatTokens(v),
           },
-          title: { display: true, text: 'Tokens', font: { size: 10 }, color: '#0071e3' },
+          title: { display: true, text: 'Tokens', font: { size: 10 }, color: chartBlue },
         },
         y1: {
           type: 'linear',
@@ -3153,9 +3165,11 @@ function renderChart(data) {
           grid: { drawOnChartArea: false },
           ticks: {
             font: { size: 10 },
+            // 台幣刻度四捨五入到整數顯示，刻度間距也要是整數，否則同一個「NT$1」會重複好幾格
+            ...(isTwd ? { precision: 0 } : {}),
             callback: (v) => isTwd ? 'NT$' + Math.round(v) : '$' + v.toFixed(2),
           },
-          title: { display: true, text: yAxisTitle, font: { size: 10 }, color: '#34c759' },
+          title: { display: true, text: yAxisTitle, font: { size: 10 }, color: chartGreen },
         },
       },
     },

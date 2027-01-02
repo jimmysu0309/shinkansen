@@ -9,6 +9,7 @@
        一律忽略 viewport meta，加了無副作用 -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shinkansen</title>
+  <link rel="stylesheet" href="../lib/theme.css">
   <link rel="stylesheet" href="popup.css">
   <link rel="stylesheet" href="../lib/native-controls.css">
 </head>
@@ -74,31 +75,31 @@
 
     <div class="row">
       <label for="auto" data-i18n="popup.label.autoTranslate">自動翻譯指定網站</label>
-      <input type="checkbox" id="auto">
+      <input type="checkbox" role="switch" id="auto">
     </div>
 
     <!-- 簡繁自動互轉:只在翻譯目標為 zh-TW / zh-CN 時顯示(popup.js 與 target picker 連動) -->
     <div class="row" id="auto-convert-zh-row" hidden>
       <label for="auto-convert-zh-toggle" data-i18n="popup.label.autoConvertZh">簡繁自動互轉（免費）</label>
-      <input type="checkbox" id="auto-convert-zh-toggle">
+      <input type="checkbox" role="switch" id="auto-convert-zh-toggle">
     </div>
 
     <!-- v1.2.12: 只在 YouTube 頁面時顯示 -->
     <div class="row" id="yt-subtitle-row" hidden>
       <label for="yt-subtitle-toggle" data-i18n="popup.label.ytSubtitle">YouTube 字幕翻譯</label>
-      <input type="checkbox" id="yt-subtitle-toggle">
+      <input type="checkbox" role="switch" id="yt-subtitle-toggle">
     </div>
 
     <!-- commit 5a：只在 Drive 影片 viewer 顯示（drive.google.com/file/） -->
     <div class="row" id="drive-subtitle-row" hidden>
       <label for="drive-subtitle-toggle" data-i18n="popup.label.driveSubtitle">Drive 影片字幕翻譯</label>
-      <input type="checkbox" id="drive-subtitle-toggle">
+      <input type="checkbox" role="switch" id="drive-subtitle-toggle">
     </div>
 
     <!-- 2026-10-19：只在 X（Twitter）推文頁顯示（x.com / twitter.com /<user>/status/<id>） -->
     <div class="row" id="x-subtitle-row" hidden>
       <label for="x-subtitle-toggle" data-i18n="popup.label.xSubtitle">X 影片字幕翻譯</label>
-      <input type="checkbox" id="x-subtitle-toggle">
+      <input type="checkbox" role="switch" id="x-subtitle-toggle">
     </div>
 
     <div class="row" id="yt-caption-size-row" hidden>
@@ -120,7 +121,7 @@
 
     <div class="row">
       <label for="glossary-toggle" data-i18n="popup.label.glossary">術語表一致化</label>
-      <input type="checkbox" id="glossary-toggle">
+      <input type="checkbox" role="switch" id="glossary-toggle">
     </div>
 
     <div class="cache-row">

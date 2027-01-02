@@ -4,7 +4,7 @@
 :root {
   /* issue #57：配色寫死淺色，宣告 light 讓 UA 不要用深色 appearance 畫原生控制項
      （checkbox / select 箭頭 / 捲軸等）。本頁自家的 input 已各自明寫 color。 */
-  color-scheme: light;
+  color-scheme: light dark;
 
   --bg: #ffffff;
   --bg-soft: #f7f7f8;
@@ -20,9 +20,46 @@
   --error-text: #a32418;
   --warn-bg: #fff4d6;
   --warn-text: #6b4a00;
+  --warn-soft: #fffbeb;
+  --alert-bg: #fff7ed;
+  --alert-bg-hover: #ffedd5;
+  --alert-text: #c2410c;
+  --danger-soft: #fdf3f2;
+  --danger-text: #c62828;
+  --ok-text: #1a7f37;
+  --warn-strong: #b26a00;
   --radius: 10px;
   --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.04);
   --font: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+}
+
+/* 深色外觀：只換 :root 變數，各元件規則不動。白底卡片（background: #fff）改吃 --bg */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --bg-soft: #2c2c2e;
+    --bg-zone: #232325;
+    --text: #f5f5f7;
+    --text-muted: #a1a1a6;
+    --text-faint: #7c7c82;
+    --border: #3a3a3c;
+    --border-strong: #545458;
+    --primary: #0a84ff;
+    --primary-soft: rgba(10, 132, 255, 0.16);
+    --error-bg: #3b1d1a;
+    --error-text: #ff8a80;
+    --warn-bg: #3a2f10;
+    --warn-text: #ffd479;
+    --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --warn-soft: #2e2710;
+    --alert-bg: #3a2412;
+    --alert-bg-hover: #4a2d15;
+    --alert-text: #ffa366;
+    --danger-soft: #3b1d1a;
+    --danger-text: #ff6b60;
+    --ok-text: #4cd471;
+    --warn-strong: #ffb340;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -127,11 +164,20 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 4px 16px;
   font-size: 13px;
 }
 
 .constraint-label {
   color: var(--text-muted);
+  /* 標籤不可被右側長字串擠成直排（390px 寬時「支援上限」會折成兩字一行） */
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 窄版：標籤在上、內容在下，內容靠左換行 */
+@media (max-width: 480px) {
+  .constraint-item { flex-direction: column; align-items: flex-start; }
 }
 
 .constraint-value {
@@ -540,12 +586,12 @@ body:has(#stage-reader:not([hidden])) .app-footer {
 /* 「翻譯紀錄」按鈕在有失敗段時加橘邊 + 文字色強調,提醒使用者進去查看 / 重試 */
 #reader-summary-btn.has-failed-alert {
   border-color: #f97316;
-  color: #c2410c;
-  background: #fff7ed;
+  color: var(--alert-text);
+  background: var(--alert-bg);
 }
 
 #reader-summary-btn.has-failed-alert:hover {
-  background: #ffedd5;
+  background: var(--alert-bg-hover);
 }
 
 .reader-grid {
@@ -817,7 +863,7 @@ body:has(#stage-reader:not([hidden])) .app-footer {
   border-radius: 4px;
   font-family: inherit;
   font-size: 12px;
-  background: #fff;
+  background: var(--bg);
   cursor: pointer;
 }
 
@@ -874,7 +920,7 @@ body:has(#stage-edit:not([hidden])) .app-footer {
 
 .edit-help {
   padding: 8px 16px;
-  background: #fffbeb;
+  background: var(--warn-soft);
   border-bottom: 1px solid var(--border);
   font-size: 12px;
   color: var(--text);
@@ -883,7 +929,7 @@ body:has(#stage-edit:not([hidden])) .app-footer {
 }
 
 .edit-help code {
-  background: #fff;
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 3px;
   padding: 1px 5px;
@@ -921,7 +967,7 @@ body:has(#stage-edit:not([hidden])) .app-footer {
 
 .edit-block--failed .edit-translation-wrap {
   border-color: #fbbf24;
-  background: #fffbeb;
+  background: var(--warn-soft);
 }
 
 .edit-original {
@@ -1251,9 +1297,9 @@ body:has(#stage-glossary:not([hidden])) .app-footer {
   color: var(--muted, #777);
 }
 .chapter-status { text-align: center; color: var(--muted, #777); }
-.chapter-status[data-state="done"] { color: #1a7f37; }
-.chapter-status[data-state="failed"] { color: #c62828; }
-.chapter-status[data-state="partial"] { color: #b26a00; }
+.chapter-status[data-state="done"] { color: var(--ok-text); }
+.chapter-status[data-state="failed"] { color: var(--danger-text); }
+.chapter-status[data-state="partial"] { color: var(--warn-strong); }
 .chapter-preview-btn {
   font-size: 12px;
   padding: 2px 8px;
@@ -1315,7 +1361,7 @@ body:has(#stage-glossary:not([hidden])) .app-footer {
 .epub-preview-block[data-state="cancelled"] { opacity: 0.45; }
 .epub-preview-block[data-state="failed"] {
   opacity: 0.7;
-  border-left: 3px solid #c62828;
+  border-left: 3px solid var(--danger-text);
   padding-left: 8px;
 }
 
@@ -1530,10 +1576,10 @@ body:has(#stage-glossary:not([hidden])) .app-footer {
 }
 
 /* 放棄本書翻譯：破壞性動作，紅字提示 */
-.chapters-discard-btn { color: #c62828; }
+.chapters-discard-btn { color: var(--danger-text); }
 .chapters-discard-btn:hover {
-  border-color: #c62828;
-  background: #fdf3f2;
+  border-color: var(--danger-text);
+  background: var(--danger-soft);
 }
 
 /* 翻譯設定 dialog：Google MT preset 禁選 + 每批段數輸入（2026-07-10） */

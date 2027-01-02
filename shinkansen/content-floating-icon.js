@@ -171,6 +171,14 @@
       justify-content: center;
     }
     .menu-item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    /* 深色外觀：選單跟著系統外觀（同通知，content-toast.js） */
+    @media (prefers-color-scheme: dark) {
+      .menu { background: #2c2c2e; box-shadow: 0 8px 28px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08); }
+      .menu-item { color: #f5f5f7; }
+      .menu-item:hover { background: #3a3a3c; }
+      .menu-divider { background: #48484a; }
+      .menu-item .slot { background: #0a84ff; }
+    }
   `;
 
   shadow.innerHTML = `
@@ -712,6 +720,12 @@
     getPanelFrameSize: () => (panelFrame ? { w: panelFrame.style.width, h: panelFrame.style.height } : null),
     isMenuOpen: () => menuOpen,
     getOpacity: () => host.style.opacity,
+    // 按鈕目前在視窗內的位置（停用時回 null）；通知用來避開按鈕（content-toast.js avoidFloatingIcon）
+    getRect: () => {
+      if (host.style.display === 'none') return null;
+      const r = host.getBoundingClientRect();
+      return r.width > 0 ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+    },
     getIconSize: () => iconSize,
     getPos: () => ({ ...pos }),
     getTop: () => host.style.top,

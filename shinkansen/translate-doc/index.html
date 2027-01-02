@@ -10,6 +10,8 @@
        翻譯 API 走 fetch（connect-src），不在限制內；script 仍由 manifest 的政策管 -->
   <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'">
   <title data-i18n="doc.title">翻譯文件 — Shinkansen</title>
+  <!-- theme.css：lib/native-controls.css（iOS 自繪控制項）用的色票在這裡，必須早於它載入 -->
+  <link rel="stylesheet" href="../lib/theme.css">
   <link rel="stylesheet" href="index.css">
   <link rel="stylesheet" href="../lib/native-controls.css">
 </head>

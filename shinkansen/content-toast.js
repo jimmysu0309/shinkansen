@@ -36,10 +36,12 @@
         gap: 8px;
       }
       .toast.show { display: flex; }
-      .toast.pos-bottom-right { bottom: 24px; right: 24px; }
-      .toast.pos-bottom-left  { bottom: 24px; left: 24px; }
-      .toast.pos-top-right    { top: 24px; right: 24px; }
-      .toast.pos-top-left     { top: 24px; left: 24px; }
+      /* 四邊都加安全區位移：iPhone 橫向時左右有瀏海 / 動態島、下方有 home indicator，
+         不加時通知會被圓角或指示條壓到。桌面瀏覽器 env() 回 0，位置不變 */
+      .toast.pos-bottom-right { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); right: calc(24px + env(safe-area-inset-right, 0px)); }
+      .toast.pos-bottom-left  { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); left: calc(24px + env(safe-area-inset-left, 0px)); }
+      .toast.pos-top-right    { top: calc(24px + env(safe-area-inset-top, 0px)); right: calc(24px + env(safe-area-inset-right, 0px)); }
+      .toast.pos-top-left     { top: calc(24px + env(safe-area-inset-top, 0px)); left: calc(24px + env(safe-area-inset-left, 0px)); }
       .row {
         display: flex;
         align-items: center;
@@ -120,6 +122,7 @@
         font-size: 12px;
       }
       .close {
+        position: relative;
         cursor: pointer;
         background: none; border: 0;
         font-size: 18px; line-height: 1;
@@ -127,6 +130,25 @@
         padding: 0 2px;
       }
       .close:hover { color: #1d1d1f; }
+      /* 可點範圍外擴（不改視覺大小）：「×」字形本身只有約 14×18px，滑鼠難瞄準、
+         觸控更點不到。滑鼠外擴到約 26px，觸控外擴到 44px（最小觸控目標） */
+      .close::after,
+      .un-dismiss::after,
+      .wn-dismiss::after { content: ''; position: absolute; inset: -4px -6px; }
+      .un-dismiss, .wn-dismiss { position: relative; }
+      @media (pointer: coarse) {
+        .close::after,
+        .un-dismiss::after,
+        .wn-dismiss::after { inset: -13px -15px; }
+      }
+      .close:focus-visible,
+      .un-dismiss:focus-visible,
+      .wn-dismiss:focus-visible,
+      .toast-action:focus-visible {
+        outline: 2px solid rgba(0, 113, 227, .6);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
       .bar {
         position: relative;
         height: 4px;
@@ -180,9 +202,38 @@
       .toast-action:hover { background: #0058b8; }
       .toast-action:active { background: #004a99; }
       .toast-action[hidden] { display: none; }
+      /* 深色外觀：通知是浮在網頁上的系統層提示，跟著系統外觀（不是網頁的亮暗）。
+         只換底色 / 文字 / 軌道色；進度條的藍 / 綠 / 紅 / 橘在深底上本來就夠亮，不動 */
+      @media (prefers-color-scheme: dark) {
+        .toast { background: #2c2c2e; color: #f5f5f7; box-shadow: 0 8px 28px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08); }
+        .msg { color: #f5f5f7; }
+        .detail { color: #aeaeb2; }
+        .timer, .close { color: #98989d; }
+        .close:hover { color: #f5f5f7; }
+        .bar { background: #48484a; }
+        .bar-fill { background: #0a84ff; }
+        .toast.success .bar-fill { background: #30d158; }
+        .toast.error .bar-fill { background: #ff453a; }
+        .toast.mismatch .bar-fill { background: #ff9f0a; }
+        .update-notice { background: #3a2f10; border-color: #7a5c00; color: #ffe9a8; }
+        .update-notice .un-link { color: #6cb6ff; }
+        .welcome-notice { background: #16301f; border-color: #2c6b45; color: #d6f5e1; }
+        .welcome-notice strong { color: #4cd471; }
+        .update-notice .un-dismiss, .welcome-notice .wn-dismiss { color: #aeaeb2; }
+        .update-notice .un-dismiss:hover, .welcome-notice .wn-dismiss:hover { color: #f5f5f7; }
+        .toast-action { background: #0a84ff; }
+        .toast-action:hover { background: #339dff; }
+        .toast-action:active { background: #0a70d8; }
+      }
+      /* 系統開啟「減少動態效果」時：不播來回滑動與閃爍，改成靜態的半滿 / 全滿色條 */
+      @media (prefers-reduced-motion: reduce) {
+        .bar-fill { transition: none; }
+        .toast.indeterminate .bar-fill { animation: none; left: 0; width: 100%; opacity: .45; }
+        .toast.mismatch .bar-fill { animation: none; }
+      }
   `;
   shadow.innerHTML = `
-    <div class="toast" id="toast">
+    <div class="toast" id="toast" role="status" aria-live="polite">
       <div class="row">
         <span class="msg" id="msg">翻譯中…</span>
         <span class="timer" id="timer"></span>
@@ -370,6 +421,10 @@
     toastCloseBtn.title = SK.t('toast.close');
     updateNoticeDismiss.title = SK.t('toast.dismissToday');
     welcomeNoticeDismiss.title = SK.t('toast.dismissToday');
+    // 「×」對螢幕閱讀器沒有意義，另給可讀名稱
+    toastCloseBtn.setAttribute('aria-label', toastCloseBtn.title);
+    updateNoticeDismiss.setAttribute('aria-label', updateNoticeDismiss.title);
+    welcomeNoticeDismiss.setAttribute('aria-label', welcomeNoticeDismiss.title);
     if (toastHideHandle) {
       clearTimeout(toastHideHandle);
       toastHideHandle = null;
@@ -451,6 +506,8 @@
       }, opts.autoHideMs);
     }
 
+    avoidFloatingIcon();
+
     // v1.8.7: 有 action button 時不 auto-hide，讓使用者有時間決定點按或關閉
     if (kind === 'success' && !opts.autoHideMs && !opts.action) {
       if (toastAutoHide) {
@@ -476,15 +533,42 @@
     }
   };
 
+  // 避開懸浮按鈕：兩者預設都在右下角，通知的角會被按鈕壓住（按鈕 z 軸在上）。
+  // 通知與按鈕重疊時，把通知往畫面內側平移到按鈕旁邊（留 8px），垂直位置不動。
+  // 只處理「顯示當下」的重疊：顯示期間使用者把按鈕拖過來不追（下一次顯示會重算）。
+  // 按鈕停用 / 尚未載入（content-floating-icon.js 較晚載入，但 showToast 都在使用者動作後才被呼叫）
+  // 時 getRect 回 null，不位移。
+  function avoidFloatingIcon() {
+    toastEl.style.marginLeft = '';
+    toastEl.style.marginRight = '';
+    const fab = SK._floating && SK._floating.getRect ? SK._floating.getRect() : null;
+    if (!fab) return;
+    const r = toastEl.getBoundingClientRect();
+    if (r.width === 0) return;
+    const overlap = !(fab.right <= r.left || fab.left >= r.right || fab.bottom <= r.top || fab.top >= r.bottom);
+    if (!overlap) return;
+    const GAP = 8;
+    if (currentToastPosition.endsWith('right')) {
+      const shift = r.right - fab.left + GAP;
+      // 視窗太窄、平移後會超出左緣就不移（寧可被壓一角也不要整個被推出畫面）
+      if (r.left - shift >= GAP) toastEl.style.marginRight = shift + 'px';
+    } else {
+      const shift = fab.right - r.left + GAP;
+      if (r.right + shift <= window.innerWidth - GAP) toastEl.style.marginLeft = shift + 'px';
+    }
+  }
+
   // regression 用（isolated world）：toast 為 closed shadow，外部量不到寬度；
   // 暴露 toast 元素的 bounding rect 供「依內容自動調整寬度」斷言（與 SK.shouldShowToast 同性質測試 seam）。
   SK._getToastRect = function _getToastRect() {
     const r = toastEl.getBoundingClientRect();
-    return { width: r.width, height: r.height };
+    return { width: r.width, height: r.height, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
   };
 
   SK.hideToast = function hideToast() {
     toastEl.className = 'toast pos-' + currentToastPosition;
+    toastEl.style.marginLeft = '';
+    toastEl.style.marginRight = '';
     toastDetailEl.hidden = true;
     // v1.8.7: 清 action button
     toastActionEl.hidden = true;
